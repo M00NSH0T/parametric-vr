@@ -1,0 +1,142 @@
+"""Parametric VR backend: AI text-to-CAD, parametric regeneration, voice
+transcription and STEP/STL export around the build123d (OpenCascade) kernel."""
+from __future__ import annotations
+
+import base64
+import io
+import logging
+import os
+import tempfile
+from pathlib import Path
+
+from dotenv import load_dotenv
+from fastapi import FastAPI, HTTPException, Request
+from fastapi.responses import Response
+
+from . import llm, store, templates
+from .executor import ExecutionError, run_model_code
+from .schemas import (GenerateRequest, ModelResponse, ParameterDef,
+                      RegenerateRequest, TranscribeResponse)
+
+load_dotenv(Path(__file__).resolve().parent.parent / ".env")
+
+log = logging.getLogger("parametric-vr")
+logging.basicConfig(level=logging.INFO)
+
+app = FastAPI(title="Parametric VR Backend", version="0.1.0")
+
+
+@app.get("/health")
+def health() -> dict:
+    return {
+        "status": "ok",
+        "llm": llm.llm_available(),
+        "templates": [name for _, name, _ in templates._TEMPLATES],
+    }
+
+
+@app.post("/generate", response_model=ModelResponse)
+def generate(req: GenerateRequest) -> ModelResponse:
+    prompt = req.prompt.strip()
+    log.info("generate: %r", prompt)
+
+    canned = templates.match_template(prompt)
+    code = None
+    name = prompt[:40]
+
+    if canned is not None:
+        name, code = canned
+        values = {}
+        # honor "3/4 inch ..." style prompts for the primary inch parameter
+        inches = templates.extract_inches(prompt)
+        if inches is not None and name == "socket wrench":
+            values["drive_size"] = inches
+        try:
+            result = run_model_code(code, values=values)
+        except ExecutionError as exc:
+            raise HTTPException(500, f"Template execution failed: {exc}") from exc
+    else:
+        if not llm.llm_available():
+            raise HTTPException(
+                422,
+                "No canned template matches and no LLM API key is configured. "
+                "Set ANTHROPIC_API_KEY or OPENAI_API_KEY in backend/.env, or try: "
+                + ", ".join(name for _, name, _ in templates._TEMPLATES),
+            )
+        try:
+            code, result = llm.generate_model_code(prompt)
+        except ExecutionError as exc:
+            raise HTTPException(500, f"AI generation failed: {exc}") from exc
+
+    model_id = store.save(name, code, result.params)
+    return ModelResponse(
+        model_id=model_id,
+        name=name,
+        parameters=[ParameterDef(**p) for p in result.params],
+        glb_b64=base64.b64encode(result.glb).decode("ascii"),
+    )
+
+
+@app.post("/models/{model_id}/regenerate", response_model=ModelResponse)
+def regenerate(model_id: str, req: RegenerateRequest) -> ModelResponse:
+    loaded = store.load(model_id)
+    if loaded is None:
+        raise HTTPException(404, "Unknown model id")
+    name, code, _params = loaded
+
+    try:
+        result = run_model_code(code, values=req.values)
+    except ExecutionError as exc:
+        raise HTTPException(500, f"Regeneration failed: {exc}") from exc
+
+    store.update_params(model_id, result.params)
+    return ModelResponse(
+        model_id=model_id,
+        name=name,
+        parameters=[ParameterDef(**p) for p in result.params],
+        glb_b64=base64.b64encode(result.glb).decode("ascii"),
+    )
+
+
+@app.get("/models/{model_id}/export")
+def export(model_id: str, format: str = "step") -> Response:
+    if format not in ("step", "stl"):
+        raise HTTPException(400, "format must be 'step' or 'stl'")
+    loaded = store.load(model_id)
+    if loaded is None:
+        raise HTTPException(404, "Unknown model id")
+    name, code, params = loaded
+    values = {p["name"]: p["value"] for p in params}
+
+    with tempfile.TemporaryDirectory(prefix="pvr_export_") as tmp:
+        out = Path(tmp) / f"model.{format}"
+        try:
+            run_model_code(code, values=values,
+                           export_step=out if format == "step" else None,
+                           export_stl=out if format == "stl" else None)
+        except ExecutionError as exc:
+            raise HTTPException(500, f"Export failed: {exc}") from exc
+        data = out.read_bytes()
+
+    media = "application/step" if format == "step" else "model/stl"
+    return Response(content=data, media_type=media, headers={
+        "Content-Disposition": f'attachment; filename="{name}.{format}"',
+    })
+
+
+@app.post("/transcribe", response_model=TranscribeResponse)
+async def transcribe(request: Request) -> TranscribeResponse:
+    if not os.environ.get("OPENAI_API_KEY"):
+        raise HTTPException(
+            501, "Voice transcription needs OPENAI_API_KEY (Whisper) in backend/.env")
+    wav = await request.body()
+    if len(wav) < 100:
+        raise HTTPException(400, "Empty audio")
+
+    from openai import OpenAI
+    client = OpenAI()
+    result = client.audio.transcriptions.create(
+        model="whisper-1",
+        file=("speech.wav", io.BytesIO(wav), "audio/wav"),
+    )
+    return TranscribeResponse(text=result.text.strip())

@@ -1,0 +1,31 @@
+# --- Python / backend ---
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+backend/output/
+backend/.env
+backend/*.log
+
+# --- Unity ---
+unity-app/[Ll]ibrary/
+unity-app/[Tt]emp/
+unity-app/[Oo]bj/
+unity-app/[Bb]uild/
+unity-app/[Bb]uilds/
+unity-app/[Ll]ogs/
+unity-app/[Uu]ser[Ss]ettings/
+unity-app/[Mm]emoryCaptures/
+unity-app/*.csproj
+unity-app/*.sln
+unity-app/.vsconfig
+unity-app/crashlytics-build.properties
+
+# --- OS / editor ---
+.DS_Store
+Thumbs.db
+.vs/
+.idea/
