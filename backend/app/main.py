@@ -13,12 +13,14 @@ from pathlib import Path
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
+from starlette.concurrency import run_in_threadpool
 
 from . import feature_assistant, llm, store, templates
 from .executor import ExecutionError, run_model_code
 from .features import FeatureModelRequest, model_source
 from .schemas import (GenerateRequest, ModelResponse, ParameterDef,
                       RegenerateRequest, TranscribeResponse)
+from .step_import import MAX_STEP_BYTES, step_to_glb
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -161,6 +163,21 @@ def export(model_id: str, format: str = "step") -> Response:
     return Response(content=data, media_type=media, headers={
         "Content-Disposition": f'attachment; filename="{name}.{format}"',
     })
+
+
+@app.post("/imports/step", response_class=Response)
+async def import_step_preview(request: Request) -> Response:
+    source = bytearray()
+    async for chunk in request.stream():
+        if len(source) + len(chunk) > MAX_STEP_BYTES:
+            raise HTTPException(413, "STEP preview files are limited to 20 MiB.")
+        source.extend(chunk)
+    try:
+        glb = await run_in_threadpool(step_to_glb, bytes(source))
+    except (ValueError, RuntimeError, OSError) as exc:
+        log.warning("STEP import failed: %s", exc)
+        raise HTTPException(422, "Could not read displayable geometry from the STEP file.") from exc
+    return Response(content=glb, media_type="model/gltf-binary")
 
 
 @app.post("/transcribe", response_model=TranscribeResponse)

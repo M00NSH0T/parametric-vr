@@ -14,6 +14,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+simulation = ["mujoco>=3.6,<4"]
 dev = [
     "pytest>=8.0",
     "httpx>=0.27",

@@ -110,6 +110,58 @@ to use buttons and sliders, `G` to drag a model, `R` + mouse to spin it,
 - Files: exports land in `Android/data/com.parametricvr.app/files/exports`,
   imports (STL/OBJ/GLB) are read from `.../files/imports` (push via SideQuest or adb).
 
+## Contact-driven wing hinge test stand
+
+Run from `backend/` with Python 3.12:
+
+```powershell
+uv sync --python 3.12 --extra simulation --locked
+uv run --extra simulation --locked python -m app.hinge_sim --step --view
+```
+
+Leave off `--view` for a headless run. Use `--config` with a JSON object to
+override dimensions, densities, loads, motion, or duration. The effective
+configuration is saved in `summary.json`. For example, compare two assumed
+Coulomb friction coefficients with identical geometry and inputs:
+
+```powershell
+uv run --extra simulation --locked python -m app.hinge_sim --friction 0.20 --output output/hinge-dry
+uv run --extra simulation --locked python -m app.hinge_sim --friction 0.04 --output output/hinge-low-friction
+```
+
+These coefficients are sensitivity cases. Use measurements for a particular
+pin, hub finish, and lubricant. The model uses a free rigid body for the hub and
+wing, a fixed pin and retaining collars, and a torque-limited position
+controller. Contact limits radial and axial motion and allows the hub to take
+up its clearance. The circular bore is approximated with convex sectors for
+collision. The controller is a generic servo proxy and the wing is a rectangular
+mass proxy. The result covers bench motion with prescribed external loads.
+
+| Output | Contents |
+|---|---|
+| `hinge.xml` | MuJoCo geometry, contacts, and mass properties. The Python runner generates time-varying commands and loads. |
+| `motion.csv` | Hub pose, target and actual wing angle, applied loads and torque, and simultaneous pin and total fixture reactions. Forces and moments are in world axes, with moments taken about the pin center at world origin. |
+| `contacts.csv` | Locations and forces **on the fixture** at each loaded contact. Use the opposite sign for forces on the moving hub. |
+| `summary.json` | Peak reactions, actual wing travel, and contact penetration relative to radial clearance. |
+| `*.step` (with `--step`) | Nominal round CAD solids for the pin, wing hub and collars in the initial fixture coordinates, in millimeters. |
+
+For structural analysis, use the STEP solids as meshing inputs and select a
+simultaneous load case from the CSVs. This solver treats the parts as rigid.
+A structural solver such as CalculiX would need supports, material stiffness
+and strength data, and mesh convergence checks before comparing stresses or
+deformation to a failure criterion. Contact penetration in the simulation is
+a numerical quantity. Check its size relative to the clearance and check
+sensitivity to simulation settings before using short peak loads for sizing.
+
+### Import a supplier component
+
+With the backend running, put a solid `.step` or `.stp` file into the Unity
+`imports/` folder shown by the Import menu and select it. Unity displays a
+meter-scale preview, and the original STEP remains in the import folder for
+CAD use. This imports reference geometry into the workspace. The hinge test
+stand runs its own defined fixture and servo proxy. The ROBOTIS XL330-M288-T
+is one bench-actuator reference with a 20 × 34 × 26 mm published envelope.
+
 ## Roadmap (later phases)
 
 Measurement (BLE calipers + controller-tip measuring bound to parameters),

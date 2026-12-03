@@ -7,11 +7,12 @@ using ParametricVR.Core;
 using ParametricVR.Parametric;
 using ParametricVR.UI;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace ParametricVR.IO
 {
     /// <summary>
-    /// Imports STL / OBJ / glTF / GLB files from persistentDataPath/imports
+    /// Imports STEP / STL / OBJ / glTF / GLB files from persistentDataPath/imports
     /// (push via adb or SideQuest; on desktop the folder is under AppData).
     /// Shows a small pick-list panel of available files.
     /// </summary>
@@ -44,7 +45,7 @@ namespace ParametricVR.IO
             if (files.Length == 0)
             {
                 UI3D.Label(_listPanel.transform, new Vector3(-0.15f, 0, -0.002f),
-                    $"No files. Put STL/OBJ/GLB in:\n{ImportDir}", 5.5f);
+                    $"No files. Put STEP/STL/OBJ/GLB in:\n{ImportDir}", 5.5f);
                 AppStatus.Set("Import folder is empty");
                 return;
             }
@@ -69,6 +70,10 @@ namespace ParametricVR.IO
                 {
                     case ".stl": SpawnMesh(StlImporter.Load(path), Path.GetFileNameWithoutExtension(path)); break;
                     case ".obj": SpawnMesh(ObjImporter.Load(path), Path.GetFileNameWithoutExtension(path)); break;
+                    case ".step":
+                    case ".stp":
+                        Net.BackendClient.Instance.StartCoroutine(ImportStep(path));
+                        break;
                     case ".glb":
                     case ".gltf":
                         Net.BackendClient.Instance.StartCoroutine(ImportGltf(path));
@@ -89,11 +94,60 @@ namespace ParametricVR.IO
             var gltf = new GltfImport();
             var loadTask = gltf.Load(new Uri(Path.GetFullPath(path)));
             while (!loadTask.IsCompleted) yield return null;
-            if (!loadTask.Result) { AppStatus.Set("glTF load failed"); yield break; }
+            if (loadTask.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || !loadTask.Result)
+            {
+                AppStatus.Set("glTF load failed");
+                yield break;
+            }
 
+            yield return SpawnGltf(gltf, path);
+        }
+
+        static IEnumerator ImportStep(string path)
+        {
+            const long maxBytes = 20L * 1024 * 1024;
+            if (new FileInfo(path).Length > maxBytes)
+            {
+                AppStatus.Set("STEP preview files are limited to 20 MiB");
+                yield break;
+            }
+
+            var backend = Net.BackendClient.Instance;
+            AppStatus.Set("Converting STEP on the CAD backend...");
+            using var req = new UnityWebRequest($"{backend.baseUrl}/imports/step", "POST");
+            req.uploadHandler = new UploadHandlerFile(path) { contentType = "application/step" };
+            req.downloadHandler = new DownloadHandlerBuffer();
+            req.timeout = 120;
+            yield return req.SendWebRequest();
+            if (req.result != UnityWebRequest.Result.Success)
+            {
+                AppStatus.Set($"STEP import failed: {req.error}");
+                yield break;
+            }
+
+            var gltf = new GltfImport();
+            var loadTask = gltf.LoadGltfBinary(req.downloadHandler.data);
+            while (!loadTask.IsCompleted) yield return null;
+            if (loadTask.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || !loadTask.Result)
+            {
+                AppStatus.Set("STEP preview load failed");
+                yield break;
+            }
+
+            yield return SpawnGltf(gltf, path);
+        }
+
+        static IEnumerator SpawnGltf(GltfImport gltf, string path)
+        {
             var root = new GameObject("gltf");
             var instTask = gltf.InstantiateMainSceneAsync(root.transform);
             while (!instTask.IsCompleted) yield return null;
+            if (instTask.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || !instTask.Result)
+            {
+                UnityEngine.Object.Destroy(root);
+                AppStatus.Set("Could not create imported geometry");
+                yield break;
+            }
 
             var go = new GameObject("Imported_" + Path.GetFileNameWithoutExtension(path));
             go.transform.position = SpawnPosition();
@@ -101,6 +155,7 @@ namespace ParametricVR.IO
             var model = go.AddComponent<ParametricModel>();
             model.DisplayName = Path.GetFileNameWithoutExtension(path);
             model.AdoptGltf(root);
+            model.Select();
             AppStatus.Set($"Imported {model.DisplayName}");
         }
 
