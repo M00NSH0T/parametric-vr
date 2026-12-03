@@ -6,6 +6,7 @@ import base64
 import io
 import logging
 import os
+import re
 import tempfile
 from pathlib import Path
 
@@ -13,8 +14,9 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import Response
 
-from . import llm, store, templates
+from . import feature_assistant, llm, store, templates
 from .executor import ExecutionError, run_model_code
+from .features import FeatureModelRequest, model_source
 from .schemas import (GenerateRequest, ModelResponse, ParameterDef,
                       RegenerateRequest, TranscribeResponse)
 
@@ -24,6 +26,7 @@ log = logging.getLogger("parametric-vr")
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Parametric VR Backend", version="0.1.0")
+CAD_PART_PREFIX = re.compile(r"^cad part\b[\s,:.!—–-]*", re.IGNORECASE)
 
 
 @app.get("/health")
@@ -39,6 +42,18 @@ def health() -> dict:
 def generate(req: GenerateRequest) -> ModelResponse:
     prompt = req.prompt.strip()
     log.info("generate: %r", prompt)
+
+    if match := CAD_PART_PREFIX.match(prompt):
+        description = prompt[match.end():]
+        if not description:
+            raise HTTPException(422, "Describe the CAD part after saying ‘CAD part’.")
+        try:
+            feature_request = feature_assistant.interpret_description(description)
+        except feature_assistant.AssistantConfigurationError as exc:
+            raise HTTPException(503, str(exc)) from exc
+        except feature_assistant.AssistantResponseError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return create_feature_model(feature_request)
 
     canned = templates.match_template(prompt)
     code = None
@@ -77,15 +92,39 @@ def generate(req: GenerateRequest) -> ModelResponse:
     )
 
 
+@app.post("/models/features", response_model=ModelResponse, status_code=201)
+def create_feature_model(req: FeatureModelRequest) -> ModelResponse:
+    code = model_source(req)
+    try:
+        result = run_model_code(code, values=None)
+    except ExecutionError as exc:
+        log.warning("Feature model failed: %s", exc)
+        last_line = str(exc).strip().splitlines()[-1]
+        detail = "The CAD kernel could not build the requested features."
+        if last_line.startswith("ValueError: "):
+            detail = last_line.removeprefix("ValueError: ")
+        raise HTTPException(422, detail) from exc
+
+    model_id = store.save(req.name, code, result.params)
+    return ModelResponse(
+        model_id=model_id,
+        name=req.name,
+        parameters=[ParameterDef(**p) for p in result.params],
+        glb_b64=base64.b64encode(result.glb).decode("ascii"),
+    )
+
+
 @app.post("/models/{model_id}/regenerate", response_model=ModelResponse)
 def regenerate(model_id: str, req: RegenerateRequest) -> ModelResponse:
     loaded = store.load(model_id)
     if loaded is None:
         raise HTTPException(404, "Unknown model id")
-    name, code, _params = loaded
+    name, code, params = loaded
+    values = {p["name"]: p["value"] for p in params}
+    values.update(req.values)
 
     try:
-        result = run_model_code(code, values=req.values)
+        result = run_model_code(code, values=values)
     except ExecutionError as exc:
         raise HTTPException(500, f"Regeneration failed: {exc}") from exc
 

@@ -33,6 +33,7 @@ namespace ParametricVR.Core
 
         static string FormatInches(double inches)
         {
+            if (inches < 0) return "-" + FormatInches(-inches);
             // Show nearest 1/32 fraction when close, else decimal.
             double whole = System.Math.Floor(inches);
             double frac = inches - whole;

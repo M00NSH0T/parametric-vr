@@ -46,6 +46,40 @@ uv run pytest                 # all tests pass with no API key
   `POST /models/{id}/regenerate {values}`, `GET /models/{id}/export?format=step|stl`,
   `POST /transcribe` (WAV body).
 
+## Dimensioned CAD by voice or text
+
+Start a prompt with **CAD part** to create an editable solid using dimensioned
+features. Try these as two separate prompts:
+
+- “CAD part, make a one-inch square plate, 0.125 inches thick, with a
+  centered 0.255-inch through hole.”
+- “CAD part, make a round base 0.5 inches in diameter and 0.125 inches thick,
+  with a centered 0.25-inch diameter pin extending 0.375 inches above it.”
+
+Use `CAD_FEATURE_PROVIDER=openai`, `claude`, or `grok` in `backend/.env` to select
+the model that interprets the command (see `backend/.env.example` for API keys).
+The microphone uses OpenAI Whisper to transcribe before sending the command
+to the selected provider. Typed Unity prompts use the same command path.
+
+For exact numeric input without an API key, open
+[the local FastAPI docs](http://127.0.0.1:8000/docs) and send this JSON to
+`POST /models/features`:
+
+```json
+{
+  "name": "Hinge plate",
+  "unit": "in",
+  "base": {"kind": "box", "width": 1, "length": 1, "height": 0.125},
+  "features": [{"kind": "hole", "diameter": 0.255, "x": 0, "y": 0}]
+}
+```
+
+A part uses millimeters or inches throughout. The base is centered in XY
+with its bottom at Z=0. Holes cut through the current solid along Z. Bosses
+extend in +Z from their supplied `z`. Edit dimensions through the existing
+parameter controls or regeneration endpoint, and use the model ID to export
+STEP or STL.
+
 ## Unity app setup
 
 1. Install **Unity 6 LTS (6000.0.66f2 or newer)** with the **Android Build

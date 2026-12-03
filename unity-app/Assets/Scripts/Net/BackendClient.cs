@@ -47,7 +47,7 @@ namespace ParametricVR.Net
 
             if (req.result != UnityWebRequest.Result.Success)
             {
-                AppStatus.Set($"Generate failed: {req.error}");
+                AppStatus.Set($"Generate failed: {ReadError(req)}");
                 yield break;
             }
 
@@ -156,6 +156,31 @@ namespace ParametricVR.Net
         }
 
         // ---------- helpers ----------
+
+        static string ReadError(UnityWebRequest req)
+        {
+            string body = req.downloadHandler?.text;
+            if (!string.IsNullOrEmpty(body) && body.StartsWith("{", StringComparison.Ordinal))
+            {
+                try
+                {
+                    var response = JsonUtility.FromJson<BackendError>(body);
+                    if (!string.IsNullOrWhiteSpace(response?.detail))
+                        return response.detail;
+                }
+                catch (ArgumentException)
+                {
+                    // Fall back to the connection or HTTP error for other response formats.
+                }
+            }
+            return req.error;
+        }
+
+        [Serializable]
+        sealed class BackendError
+        {
+            public string detail;
+        }
 
         static UnityWebRequest Post(string url, string jsonBody)
         {
