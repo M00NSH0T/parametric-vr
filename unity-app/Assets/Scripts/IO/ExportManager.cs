@@ -30,6 +30,7 @@ namespace ParametricVR.IO
         {
             var model = ParametricModel.Selected;
             if (model == null) { AppStatus.Set("Select a model first"); return; }
+            if(!model.IsCurrent){AppStatus.Set("CAD rebuild pending or failed; retry regeneration before exporting");return;}
 
             var filters = model.GetComponentsInChildren<MeshFilter>();
             if (filters.Length == 0) { AppStatus.Set("No mesh to export"); return; }
@@ -51,6 +52,7 @@ namespace ParametricVR.IO
         {
             var model = ParametricModel.Selected;
             if (model == null) { AppStatus.Set("Select a model first"); return; }
+            if(!model.IsCurrent){AppStatus.Set("CAD rebuild pending or failed; retry regeneration before exporting");return;}
             if (!model.IsRemote)
             {
                 AppStatus.Set("STEP needs an AI/backend model (local templates: use STL)");

@@ -21,8 +21,9 @@ namespace ParametricVR.Core
             var cam = camGo.AddComponent<Camera>();
             cam.tag = "MainCamera";
             cam.nearClipPlane = 0.05f;
+            cam.fieldOfView = 70;
             cam.clearFlags = CameraClearFlags.SolidColor;
-            cam.backgroundColor = new Color(0.13f, 0.14f, 0.16f);
+            cam.backgroundColor = new Color(0.015f, 0.035f, 0.055f);
             camGo.AddComponent<AudioListener>();
             CameraTransform = camGo.transform;
         }

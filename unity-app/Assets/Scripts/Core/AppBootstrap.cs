@@ -21,12 +21,20 @@ namespace ParametricVR.Core
         void Awake()
         {
             Application.targetFrameRate = 72;
+            Time.fixedDeltaTime=.01f;
+            Time.maximumDeltaTime=.1f;
+            Physics.IgnoreLayerCollision(0,5,true); // Spatial controls are selectable UI, not obstacles.
             ResolveServerUrl();
 
             var backend = gameObject.AddComponent<BackendClient>();
             backend.baseUrl = serverUrl;
 
             XRRigBuilder.Build(transform);
+            WorkspaceState.Initialize();
+            gameObject.AddComponent<DirectEditHandles>();
+            gameObject.AddComponent<AssemblySystem>();
+            gameObject.AddComponent<RobotDrives>();
+            gameObject.AddComponent<HolographicWorkspace>();
             BuildLighting();
             BuildWorkspace();
         }
@@ -76,6 +84,23 @@ namespace ParametricVR.Core
             paramPanel.transform.SetParent(workspace.transform, false);
             paramPanel.transform.position = new Vector3(0.55f, 1.35f, 0.85f);
             paramPanel.transform.rotation = Quaternion.Euler(0f, 20f, 0f);
+
+            var tools = new GameObject("Spatial workbench").AddComponent<WorkbenchPanel>();
+            tools.transform.SetParent(workspace.transform,false);
+            tools.transform.position = new Vector3(0,1.9f,.9f);
+            var engineering = new GameObject("Engineering").AddComponent<EngineeringPanel>();
+            engineering.transform.SetParent(workspace.transform,false);
+            engineering.transform.position = new Vector3(.55f,1.15f,.85f);
+            engineering.transform.rotation=Quaternion.Euler(0,20,0);
+            var acquisition = new GameObject("Camera acquisition").AddComponent<AcquisitionPanel>();
+            acquisition.transform.SetParent(workspace.transform,false);
+            acquisition.transform.position = new Vector3(.55f,1.15f,.85f);
+            acquisition.transform.rotation=Quaternion.Euler(0,20,0);
+            var robotics = new GameObject("Robotics").AddComponent<RoboticsPanel>();
+            robotics.transform.SetParent(workspace.transform,false);
+            robotics.transform.position = new Vector3(.55f,1.15f,.85f);
+            robotics.transform.rotation=Quaternion.Euler(0,20,0);
+            workspace.AddComponent<WorkspaceLayout>();
         }
     }
 }

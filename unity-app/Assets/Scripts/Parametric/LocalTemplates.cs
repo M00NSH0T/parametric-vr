@@ -19,6 +19,7 @@ namespace ParametricVR.Parametric
                 { "tube", () => new TubeGenerator() },
                 { "box", () => new BoxGenerator() },
                 { "hex_prism", () => new HexPrismGenerator() },
+                { "spur_gear", () => new SpurGearGenerator() },
             };
 
         public static IEnumerable<string> Ids => Registry.Keys;

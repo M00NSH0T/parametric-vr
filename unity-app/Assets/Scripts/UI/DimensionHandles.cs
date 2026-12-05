@@ -13,6 +13,7 @@ namespace ParametricVR.UI
     public class DimensionHandles : MonoBehaviour
     {
         static DimensionHandles _current;
+        public static bool ShowRails;
 
         ParametricModel _model;
         readonly List<GameObject> _handles = new List<GameObject>();
@@ -21,7 +22,7 @@ namespace ParametricVR.UI
         {
             if (_current != null) Destroy(_current.gameObject);
             _current = null;
-            if (model == null) return;
+            if (model == null || !ShowRails) return;
 
             var go = new GameObject("DimensionHandles");
             _current = go.AddComponent<DimensionHandles>();
@@ -42,10 +43,11 @@ namespace ParametricVR.UI
             foreach (var p in _model.Params.parameters)
             {
                 var handle = new GameObject("Handle_" + p.name);
+                handle.layer=5;
                 handle.transform.SetParent(transform, false);
                 handle.transform.position = basePos + Vector3.down * (i * 0.06f);
                 handle.transform.rotation = Quaternion.LookRotation(
-                    RigRefs.Head != null ? -Vector3.ProjectOnPlane(RigRefs.Head.forward, Vector3.up) : Vector3.back);
+                    RigRefs.Head != null ? Vector3.ProjectOnPlane(RigRefs.Head.forward, Vector3.up) : Vector3.forward);
 
                 var h = handle.AddComponent<DimensionHandle>();
                 h.Init(_model, p, railLen);
@@ -102,7 +104,7 @@ namespace ParametricVR.UI
             _label.text = LabelText();
         }
 
-        public void OnDragStart(Vector3 worldPoint) => Apply(worldPoint);
+        public void OnDragStart(Vector3 worldPoint) {WorkspaceHistory.Record();Apply(worldPoint);}
 
         public void OnDrag(Vector3 projectedPoint, Ray pointerRay)
         {

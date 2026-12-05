@@ -1,5 +1,8 @@
+using System.Collections.Generic;
 using ParametricVR.Interaction;
 using UnityEngine;
+using UnityEngine.XR;
+using UnityEngine.XR.Management;
 
 namespace ParametricVR.Core
 {
@@ -16,7 +19,13 @@ namespace ParametricVR.Core
 #if UNITY_ANDROID && !UNITY_EDITOR
             useXR = true;
 #else
-            useXR = OVRManager.isHmdPresent;
+            // A successfully initialized loader can precede the display's
+            // first running frame and OVRManager's HMD cache. Recognize it
+            // during Awake so a simulator session gets tracked controllers.
+            var displays = new List<XRDisplaySubsystem>();
+            SubsystemManager.GetSubsystems(displays);
+            var loader = XRGeneralSettings.Instance?.Manager?.activeLoader;
+            useXR = loader != null || displays.Exists(display => display.running) || OVRManager.isHmdPresent;
 #endif
             if (useXR)
             {
@@ -43,7 +52,7 @@ namespace ParametricVR.Core
             manager.isInsightPassthroughEnabled = true;
 
             var passthrough = rigGo.AddComponent<OVRPassthroughLayer>();
-            passthrough.overlayType = OVROverlay.OverlayType.Underlay;
+            // SDK 210 creates the passthrough layer as an underlay internally.
             passthrough.textureOpacity = 1f;
 
             // Transparent clear color lets passthrough show through.

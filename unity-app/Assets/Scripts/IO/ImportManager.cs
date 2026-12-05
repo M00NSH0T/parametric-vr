@@ -150,6 +150,8 @@ namespace ParametricVR.IO
             }
 
             var go = new GameObject("Imported_" + Path.GetFileNameWithoutExtension(path));
+            WorkspaceHistory.Record();
+            go.transform.SetParent(WorkspaceState.Models,false);
             go.transform.position = SpawnPosition();
             root.transform.SetParent(go.transform, false);
             var model = go.AddComponent<ParametricModel>();
@@ -163,6 +165,8 @@ namespace ParametricVR.IO
         {
             if (mesh == null) { AppStatus.Set("Import failed: empty mesh"); return; }
             var go = new GameObject("Imported_" + name);
+            WorkspaceHistory.Record();
+            go.transform.SetParent(WorkspaceState.Models,false);
             go.transform.position = SpawnPosition();
             var model = go.AddComponent<ParametricModel>();
             model.DisplayName = name;

@@ -1,5 +1,6 @@
 using ParametricVR.Core;
 using ParametricVR.Parametric;
+using ParametricVR.UI;
 using UnityEngine;
 
 namespace ParametricVR.Interaction
@@ -18,6 +19,9 @@ namespace ParametricVR.Interaction
         LineRenderer _laser;
         IPointerDraggable _dragTarget;
         float _dragDepth;
+        public static bool NearDragging { get; private set; }
+        ParametricModel _hover;
+        UIButton _hoverButton;
 
         void Awake()
         {
@@ -43,6 +47,16 @@ namespace ParametricVR.Interaction
             }
 
             bool hitSomething = Physics.Raycast(ray, out var hit, MaxDistance);
+            bool near=false;
+            if(RigRefs.IsXR && RigRefs.RightHand!=null)
+            {
+                var direct=new Ray(RigRefs.RightHand.position-RigRefs.RightHand.forward*.06f,RigRefs.RightHand.forward);
+                if(Physics.Raycast(direct,out var close,.14f)){hit=close;hitSomething=true;near=true;}
+            }
+            var hover=hitSomething?hit.collider.GetComponentInParent<ParametricModel>():null;
+            if(hover!=_hover){if(_hover!=null)_hover.SetHighlight(false);_hover=hover;if(_hover!=null)_hover.SetHighlight(true);}
+            var button=hitSomething?hit.collider.GetComponentInParent<UIButton>():null;
+            if(button!=_hoverButton){if(_hoverButton!=null)_hoverButton.SetHover(false);_hoverButton=button;if(button!=null)button.SetHover(true);}
 
             if (RigRefs.IsXR)
             {
@@ -58,10 +72,19 @@ namespace ParametricVR.Interaction
             if (down && hitSomething)
             {
                 var draggable = hit.collider.GetComponentInParent<IPointerDraggable>();
+                if(draggable is FacePushPull)draggable=null;
+                var editModel=hit.collider.GetComponentInParent<ParametricModel>();
+                if(draggable==null&&editModel!=null&&DirectEditHandles.Enabled&&!AssemblySystem.PickingMate)
+                {
+                    NearDragging=near;
+                    var face=editModel.GetComponent<FacePushPull>();if(face==null)face=editModel.gameObject.AddComponent<FacePushPull>();
+                    if(face.Begin(hit.point,hit.normal))draggable=face;
+                }
                 if (draggable != null)
                 {
                     _dragTarget = draggable;
                     _dragDepth = hit.distance;
+                    NearDragging=near;
                     draggable.OnDragStart(hit.point);
                 }
                 else
@@ -70,7 +93,13 @@ namespace ParametricVR.Interaction
                     clickable?.OnPointerClick(hit.point);
 
                     var model = hit.collider.GetComponentInParent<ParametricModel>();
-                    if (model != null) model.Select();
+                    if (model != null)
+                    {
+                        model.Select();
+                        AssemblySystem.Pick(model,hit.point,hit.normal);
+                        ParametricVR.UI.EngineeringPanel.PickBoundary(model,hit.point,hit.normal);
+                        ParametricVR.UI.RoboticsPanel.PickPivot(model,hit.point,hit.normal);
+                    }
                 }
             }
 
@@ -83,6 +112,7 @@ namespace ParametricVR.Interaction
             {
                 _dragTarget.OnDragEnd();
                 _dragTarget = null;
+                NearDragging=false;
             }
         }
 

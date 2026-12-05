@@ -21,6 +21,9 @@ from .features import FeatureModelRequest, model_source
 from .schemas import (GenerateRequest, ModelResponse, ParameterDef,
                       RegenerateRequest, TranscribeResponse)
 from .step_import import MAX_STEP_BYTES, step_to_glb
+from .analysis import AnalysisRequest, solve_fea, solve_cfd
+from . import jobs, acquisition, robotics
+from .local_cad import LocalCadRequest, source as local_cad_source
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
@@ -28,7 +31,65 @@ log = logging.getLogger("parametric-vr")
 logging.basicConfig(level=logging.INFO)
 
 app = FastAPI(title="Parametric VR Backend", version="0.1.0")
+app.include_router(acquisition.router)
+app.include_router(robotics.router)
 CAD_PART_PREFIX = re.compile(r"^cad part\b[\s,:.!—–-]*", re.IGNORECASE)
+
+
+@app.get("/capabilities")
+def capabilities():
+    return dict(analysis=["linear_static_voxel_fea", "laminar_external_voxel_cfd"],
+                image_identification=bool(os.getenv("OPENAI_API_KEY")),
+                catalog="Sketchfab", catalog_download=bool(os.getenv("SKETCHFAB_TOKEN")),
+                reconstruction=bool(os.getenv("MESHY_API_KEY")))
+
+
+@app.post("/analysis", status_code=202)
+def analyze(req: AnalysisRequest):
+    return jobs.submit(req.kind, req.revision, lambda: solve_fea(req) if req.kind == "fea" else solve_cfd(req),req.model_dump())
+
+
+@app.get("/jobs/{job_id}")
+def analysis_job(job_id: str):
+    return jobs.get(job_id)
+
+
+@app.get("/jobs/{job_id}/input")
+def analysis_input(job_id: str):
+    import json
+    target=jobs.path(job_id).with_name(job_id+"-input.json")
+    if not target.exists():
+        raise HTTPException(404,"No saved analysis input for this job")
+    return json.loads(target.read_text(encoding="utf-8"))
+
+
+@app.post("/models/{model_id}/clone")
+def clone_model(model_id: str, req: RegenerateRequest):
+    loaded = store.load(model_id)
+    if loaded is None:
+        raise HTTPException(404, "Unknown model id")
+    name, code, params = loaded
+    values = {p["name"]: p["value"] for p in params} | req.values
+    try:
+        result = run_model_code(code, values)
+    except ExecutionError as exc:
+        raise HTTPException(422, "Could not duplicate this CAD model") from exc
+    new_id = store.save(name, code, result.params)
+    return ModelResponse(model_id=new_id, name=name, parameters=[ParameterDef(**p) for p in result.params],
+                         glb_b64=base64.b64encode(result.glb).decode())
+
+
+@app.post("/models/local", status_code=201)
+def materialize_local(req: LocalCadRequest):
+    try:
+        code=local_cad_source(req)
+        result=run_model_code(code, req.values)
+    except (ValueError, ExecutionError) as exc:
+        raise HTTPException(422, "Could not build this local template as a CAD solid: "+str(exc)[-300:]) from exc
+    name=req.template.replace("_", " ")
+    model_id=store.save(name,code,result.params)
+    return ModelResponse(model_id=model_id,name=name,parameters=[ParameterDef(**p) for p in result.params],
+                         glb_b64=base64.b64encode(result.glb).decode())
 
 
 @app.get("/health")

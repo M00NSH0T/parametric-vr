@@ -61,7 +61,7 @@ namespace ParametricVR.Net
             yield return SpawnRemoteModel(resp);
         }
 
-        IEnumerator SpawnRemoteModel(ModelResponse resp)
+        public IEnumerator SpawnRemoteModel(ModelResponse resp)
         {
             var glb = Convert.FromBase64String(resp.glb_b64);
             var task = LoadGltf(glb);
@@ -84,9 +84,26 @@ namespace ParametricVR.Net
             AppStatus.Set($"Created: {resp.name}");
         }
 
+        public IEnumerator ReplaceLocalWithCad(ParametricModel previous,ModelResponse response,int revision)
+        {
+            var task=LoadGltf(Convert.FromBase64String(response.glb_b64));yield return WaitForTask(task);
+            if(previous==null||previous.Revision!=revision){if(task.Result!=null)Destroy(task.Result);AppStatus.Set("Part changed during conversion; retry Solid CAD");yield break;}
+            if(task.Result==null){AppStatus.Set("CAD solid preview failed to load");yield break;}
+            WorkspaceHistory.Record();bool restoring=WorkspaceHistory.Restoring;WorkspaceHistory.Restoring=true;
+            try
+            {
+                var model=ParametricModel.CreateRemote(response.model_id,response.name,ToParameterSet(response),task.Result,previous.transform.position);
+                model.transform.rotation=previous.transform.rotation;model.InstanceId=previous.InstanceId;model.GroupId=previous.GroupId;
+                model.IsLocked=previous.IsLocked;model.ComponentRole=previous.ComponentRole;model.JointAxis=previous.JointAxis;model.JointPivot=previous.JointPivot;
+                previous.gameObject.SetActive(false);Destroy(previous.gameObject);
+                AppStatus.Set("Exact CAD solid ready — parameter edits and STEP export enabled");
+            }
+            finally{WorkspaceHistory.Restoring=restoring;}
+        }
+
         // ---------- parametric regeneration ----------
 
-        public IEnumerator RegenerateModel(ParametricModel model)
+        public IEnumerator RegenerateModel(ParametricModel model, int revision)
         {
             var values = new StringBuilder("{");
             bool first = true;
@@ -115,8 +132,8 @@ namespace ParametricVR.Net
             yield return WaitForTask(task);
             if (task.Result != null && model != null)
             {
-                model.AdoptGltf(task.Result);
-                AppStatus.Set($"Updated {model.DisplayName}");
+                model.AcceptRemote(task.Result, revision);
+                if (model.IsCurrent) AppStatus.Set($"Updated {model.DisplayName}");
             }
         }
 
@@ -193,7 +210,7 @@ namespace ParametricVR.Net
             return req;
         }
 
-        static async Task<GameObject> LoadGltf(byte[] glb)
+        public static async Task<GameObject> LoadGltf(byte[] glb)
         {
             try
             {

@@ -1,0 +1,17 @@
+# Parametric VR project corpus
+
+Project knowledge captured on 2026-12-04 from the available **Test VR App Setup** chat history, the current repository, the owner's clarifications in this chat, and official ShapesXR/Gravity Sketch guides. A spatial interaction experience similar to those tools, direct controller interaction, geometry-driven assembly physics, stress/strain FEA, fluid dynamics, and camera acquisition with model search before generation are owner-confirmed product goals. Their implementation details and delivery phases remain a draft.
+
+| Document | Purpose |
+|---|---|
+| [Project memory](PROJECT_MEMORY.md) | Product intent, evidence, decisions, architecture, current state, and unresolved questions |
+| [Technical requirements](TECHNICAL_REQUIREMENTS.md) | Feature-by-feature requirements, contracts, constraints, and acceptance criteria |
+| [ShapesXR and Gravity Sketch references](INTERACTION_REFERENCES.md) | Official-source interaction review, proposed project mappings, and an integrated acceptance scenario |
+| [Implementation and validation](IMPLEMENTATION_STATUS.md) | Integrated feature coverage, fidelity limits, tests, external checks and added API contracts |
+| [Workbench guide](WORKBENCH_GUIDE.md) | Start/connect, controller workflow, robotics, analysis, camera acquisition and provider setup |
+| [XR session report, 2026-12-05](XR_SESSION_2026-12-05.md) | Live simulator setup, controller evidence, fixes and remaining failures |
+| [Repository README](../../README.md) | Existing setup, usage, and simulation instructions |
+
+Treat implementation evidence and product approval separately. A feature can exist in code without being an approved requirement or having passed a headset test. Update this corpus when the owner confirms requirements or when implementation and validation change.
+
+The owner also confirmed complete robotic assembly testing: intelligent motor/rotor separation from imported CAD or static STL, physics-powered gears/wheels/crank mechanisms, servo motors, and actuators. See Feature 22 of the technical requirements.

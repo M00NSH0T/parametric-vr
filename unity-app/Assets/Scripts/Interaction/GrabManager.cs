@@ -1,142 +1,126 @@
 using ParametricVR.Core;
 using ParametricVR.Parametric;
 using UnityEngine;
+using System.Collections.Generic;
+using System.Linq;
 
 namespace ParametricVR.Interaction
 {
-    /// <summary>
-    /// Grip-button grabbing of models in XR:
-    ///  - one hand: move + rotate the model with the controller
-    ///  - both hands on the same model: uniform scale by hand separation
-    /// Desktop fallback: hold G while pointing at a model to drag it in the
-    /// camera plane; R + mouse X spins it.
-    /// </summary>
     public class GrabManager : MonoBehaviour
     {
-        Transform _grabbedL, _grabbedR;
-        Vector3 _posOffsetL, _posOffsetR;
-        Quaternion _rotOffsetL, _rotOffsetR;
-        float _twoHandStartDist;
-        Vector3 _twoHandStartScale;
-
-        // desktop
-        Transform _desktopGrab;
-        float _desktopDepth;
-
-        void Update()
+        Transform _left,_right;
+        Vector3 _leftOffset,_rightOffset;
+        Quaternion _leftRotation,_rightRotation;
+        Vector3 _leftLast,_worldMid;
+        Quaternion _worldRotation;
+        float _worldDistance;
+        bool _navigating;
+        Transform _desktop;
+        float _depth;
+        class Held {public Transform part;public Vector3 offset;public Quaternion rotation;}
+        List<Held> _leftGroup=new List<Held>(),_rightGroup=new List<Held>();
+        void Update(){if(RigRefs.IsXR) XR();else Desktop();}
+        void XR()
         {
-            if (RigRefs.IsXR) UpdateXR();
-            else UpdateDesktop();
+            if(RigRefs.LeftHand==null||RigRefs.RightHand==null)return;
+            if(OVRInput.GetDown(OVRInput.Button.One,OVRInput.Controller.LTouch)){Clear();WorkspaceHistory.Undo();}
+            if(OVRInput.GetDown(OVRInput.Button.Two,OVRInput.Controller.LTouch)){Clear();WorkspaceHistory.Redo();}
+            if(OVRInput.GetDown(OVRInput.Button.Two,OVRInput.Controller.RTouch)&&(_left!=null||_right!=null)){Clear();WorkspaceHistory.Undo();}
+            Hand(OVRInput.Controller.RTouch,RigRefs.RightHand,ref _right,ref _rightOffset,ref _rightRotation);
+            Hand(OVRInput.Controller.LTouch,RigRefs.LeftHand,ref _left,ref _leftOffset,ref _leftRotation);
+            bool leftGrip=OVRInput.Get(OVRInput.Button.PrimaryHandTrigger,OVRInput.Controller.LTouch);
+            bool rightGrip=OVRInput.Get(OVRInput.Button.PrimaryHandTrigger,OVRInput.Controller.RTouch);
+            if(leftGrip&&_left==null&&_right==null&&!DirectDimensionHandle.Dragging&&!AssemblySystem.IsSimulating)
+            {
+                var root=WorkspaceState.Models;
+                if(!_navigating){_leftLast=RigRefs.LeftHand.position;_worldRotation=RigRefs.LeftHand.rotation;_worldDistance=0;_navigating=true;}
+                if(rightGrip)
+                {
+                    var mid=(RigRefs.LeftHand.position+RigRefs.RightHand.position)*.5f;
+                    float distance=Vector3.Distance(RigRefs.LeftHand.position,RigRefs.RightHand.position);
+                    if(_worldDistance>.02f)
+                    {
+                        float factor=Mathf.Clamp(distance/_worldDistance,.9f,1.1f);
+                        float scale=Mathf.Clamp(root.localScale.x*factor,.05f,20f);factor=scale/root.localScale.x;
+                        root.position=mid+(root.position-_worldMid)*factor;root.localScale=Vector3.one*scale;
+                    }
+                    _worldDistance=distance;_worldMid=mid;
+                }
+                else
+                {
+                    var rotation=RigRefs.LeftHand.rotation*Quaternion.Inverse(_worldRotation);
+                    root.position=RigRefs.LeftHand.position+rotation*(root.position-_leftLast);
+                    root.rotation=rotation*root.rotation;_worldDistance=0;
+                }
+                _leftLast=RigRefs.LeftHand.position;_worldRotation=RigRefs.LeftHand.rotation;
+            }
+            else _navigating=false;
         }
-
-        void UpdateXR()
+        void Hand(OVRInput.Controller controller,Transform hand,ref Transform grabbed,ref Vector3 offset,ref Quaternion rotation)
         {
-            UpdateHand(OVRInput.Controller.LTouch, RigRefs.LeftHand, ref _grabbedL, ref _posOffsetL, ref _rotOffsetL);
-            UpdateHand(OVRInput.Controller.RTouch, RigRefs.RightHand, ref _grabbedR, ref _posOffsetR, ref _rotOffsetR);
-
-            // Two-handed uniform scale when both hands grab the same model.
-            if (_grabbedL != null && _grabbedL == _grabbedR)
+            if(OVRInput.GetDown(OVRInput.Button.PrimaryHandTrigger,controller)&&!DirectDimensionHandle.Dragging)
             {
-                float dist = Vector3.Distance(RigRefs.LeftHand.position, RigRefs.RightHand.position);
-                if (_twoHandStartDist <= 0f)
+                var model=Find(hand);
+                // The offhand begins navigation only in empty nearby space.
+                if(controller==OVRInput.Controller.LTouch&&model!=null&&Vector3.Distance(hand.position,model.GetWorldBounds().ClosestPoint(hand.position))>.10f)model=null;
+                if(model!=null&&!model.IsLocked)
                 {
-                    _twoHandStartDist = dist;
-                    _twoHandStartScale = _grabbedL.localScale;
+                    var members=SpatialSelection.Members(model);
+                    if(members.Any(m=>m.IsLocked)){AppStatus.Set("Unanchor grouped parts before moving this group");return;}
+                    WorkspaceHistory.Record();model.Select();grabbed=model.transform;
+                    offset=hand.InverseTransformPoint(grabbed.position);rotation=Quaternion.Inverse(hand.rotation)*grabbed.rotation;
+                    var rb=grabbed.GetComponent<Rigidbody>();if(rb!=null&&!AssemblySystem.IsSimulating)rb.isKinematic=true;
+                    var group=controller==OVRInput.Controller.LTouch?_leftGroup:_rightGroup;group.Clear();
+                    foreach(var member in members)group.Add(new Held{part=member.transform,offset=hand.InverseTransformPoint(member.transform.position),rotation=Quaternion.Inverse(hand.rotation)*member.transform.rotation});
                 }
-                float factor = Mathf.Clamp(dist / _twoHandStartDist, 0.05f, 20f);
-                _grabbedL.localScale = _twoHandStartScale * factor;
             }
-            else
+            if(grabbed!=null&&OVRInput.Get(OVRInput.Button.PrimaryHandTrigger,controller))
             {
-                _twoHandStartDist = -1f;
+                if(!AssemblySystem.IsSimulating)
+                {
+                    var group=controller==OVRInput.Controller.LTouch?_leftGroup:_rightGroup;
+                    foreach(var member in group)if(member.part!=null)member.part.SetPositionAndRotation(hand.TransformPoint(member.offset),hand.rotation*member.rotation);
+                }
             }
+            if(grabbed!=null&&OVRInput.GetUp(OVRInput.Button.PrimaryHandTrigger,controller))
+            {var rb=grabbed.GetComponent<Rigidbody>();if(rb!=null&&AssemblySystem.IsSimulating)rb.isKinematic=false;grabbed=null;}
         }
-
-        void UpdateHand(OVRInput.Controller controller, Transform hand,
-            ref Transform grabbed, ref Vector3 posOffset, ref Quaternion rotOffset)
+        void FixedUpdate()
         {
-            if (hand == null) return;
-
-            if (OVRInput.GetDown(OVRInput.Button.PrimaryHandTrigger, controller))
-            {
-                var model = FindGrabbableModel(hand.position);
-                if (model != null)
-                {
-                    grabbed = model.transform;
-                    posOffset = hand.InverseTransformPoint(grabbed.position);
-                    rotOffset = Quaternion.Inverse(hand.rotation) * grabbed.rotation;
-                }
-            }
-
-            if (grabbed != null && OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, controller))
-            {
-                // Only follow one hand for position when two-hand scaling.
-                bool isSecondaryDuringScale = grabbed == _grabbedL && grabbed == _grabbedR
-                    && controller == OVRInput.Controller.LTouch;
-                if (!isSecondaryDuringScale)
-                {
-                    grabbed.position = hand.TransformPoint(posOffset);
-                    grabbed.rotation = hand.rotation * rotOffset;
-                }
-            }
-
-            if (OVRInput.GetUp(OVRInput.Button.PrimaryHandTrigger, controller))
-            {
-                grabbed = null;
-            }
+            if(!AssemblySystem.IsSimulating)return;
+            Drive(_left,RigRefs.LeftHand,_leftOffset,_leftRotation);
+            Drive(_right,RigRefs.RightHand,_rightOffset,_rightRotation);
         }
-
-        static ParametricModel FindGrabbableModel(Vector3 handPos)
+        static void Drive(Transform grabbed,Transform hand,Vector3 offset,Quaternion rotation)
         {
-            ParametricModel best = null;
-            float bestDist = 0.35f; // grab radius in meters
-            foreach (var model in FindObjectsByType<ParametricModel>(FindObjectsSortMode.None))
-            {
-                var bounds = model.GetWorldBounds();
-                float d = Mathf.Sqrt(bounds.SqrDistance(handPos));
-                if (d < bestDist)
-                {
-                    bestDist = d;
-                    best = model;
-                }
-            }
+            if(grabbed==null||hand==null)return;var body=grabbed.GetComponent<Rigidbody>();if(body==null||body.isKinematic)return;
+            var force=(hand.TransformPoint(offset)-body.position)*180-body.linearVelocity*24;
+            body.AddForce(Vector3.ClampMagnitude(force,50),ForceMode.Acceleration);
+            var error=hand.rotation*rotation*Quaternion.Inverse(body.rotation);error.ToAngleAxis(out float angle,out var axis);
+            if(angle>180)angle-=360;
+            if(axis.sqrMagnitude>.001f)body.AddTorque(Vector3.ClampMagnitude(axis*(angle*Mathf.Deg2Rad*120)-body.angularVelocity*20,50),ForceMode.Acceleration);
+        }
+        static ParametricModel Find(Transform hand)
+        {
+            ParametricModel best=null;float distance=.10f;
+            foreach(var model in FindObjectsByType<ParametricModel>(FindObjectsSortMode.None))
+            {float d=Mathf.Sqrt(model.GetWorldBounds().SqrDistance(hand.position));if(d<distance){best=model;distance=d;}}
+            if(best==null&&Physics.Raycast(hand.position,hand.forward,out var hit,6))best=hit.collider.GetComponentInParent<ParametricModel>();
             return best;
         }
-
-        void UpdateDesktop()
+        void Clear(){_left=null;_right=null;_desktop=null;_navigating=false;}
+        void Desktop()
         {
-            var cam = Camera.main;
-            if (cam == null) return;
-
-            if (Input.GetKeyDown(KeyCode.G))
-            {
-                var ray = cam.ScreenPointToRay(Input.mousePosition);
-                if (Physics.Raycast(ray, out var hit, 10f))
-                {
-                    var model = hit.collider.GetComponentInParent<ParametricModel>();
-                    if (model != null)
-                    {
-                        _desktopGrab = model.transform;
-                        _desktopDepth = hit.distance;
-                    }
-                }
-            }
-
-            if (_desktopGrab != null && Input.GetKey(KeyCode.G))
-            {
-                var ray = cam.ScreenPointToRay(Input.mousePosition);
-                _desktopGrab.position = ray.origin + ray.direction * _desktopDepth;
-            }
-            else
-            {
-                _desktopGrab = null;
-            }
-
-            if (Input.GetKey(KeyCode.R) && ParametricModel.Selected != null)
-            {
-                ParametricModel.Selected.transform.Rotate(
-                    Vector3.up, -Input.GetAxis("Mouse X") * 4f, Space.World);
-            }
+            if(Input.GetKey(KeyCode.LeftControl)&&Input.GetKeyDown(KeyCode.Z)){Clear();WorkspaceHistory.Undo();}
+            if(Input.GetKey(KeyCode.LeftControl)&&Input.GetKeyDown(KeyCode.Y)){Clear();WorkspaceHistory.Redo();}
+            var camera=Camera.main;if(camera==null)return;
+            var ray=camera.ScreenPointToRay(Input.mousePosition);
+            if(Input.GetKeyDown(KeyCode.G)&&Physics.Raycast(ray,out var hit,10))
+            {var model=hit.collider.GetComponentInParent<ParametricModel>();if(model!=null&&!model.IsLocked){WorkspaceHistory.Record();_desktop=model.transform;_depth=hit.distance;}}
+            if(_desktop!=null&&Input.GetKey(KeyCode.G))_desktop.position=ray.GetPoint(_depth);else _desktop=null;
+            if(Input.GetKeyDown(KeyCode.R))WorkspaceHistory.Record();
+            if(Input.GetKey(KeyCode.R)&&ParametricModel.Selected!=null&&!ParametricModel.Selected.IsLocked)
+                ParametricModel.Selected.transform.Rotate(Vector3.up,-Input.GetAxis("Mouse X")*4f,Space.World);
         }
     }
 }

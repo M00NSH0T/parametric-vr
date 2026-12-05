@@ -11,14 +11,15 @@ namespace ParametricVR.UI
     /// </summary>
     public static class UI3D
     {
-        public static readonly Color PanelColor = new Color(0.10f, 0.11f, 0.13f, 0.92f);
-        public static readonly Color ButtonColor = new Color(0.20f, 0.24f, 0.30f, 1f);
-        public static readonly Color ButtonHot = new Color(0.26f, 0.42f, 0.62f, 1f);
+        public static readonly Color PanelColor = new Color(0.025f, 0.065f, 0.09f, 0.94f);
+        public static readonly Color ButtonColor = new Color(0.06f, 0.16f, 0.21f, 1f);
+        public static readonly Color ButtonHot = new Color(0.06f, 0.40f, 0.50f, 1f);
         public static readonly Color TextColor = new Color(0.92f, 0.94f, 0.97f, 1f);
 
         public static GameObject Quad(Transform parent, Vector3 localPos, Vector2 size, Color color, string name = "Quad")
         {
             var go = GameObject.CreatePrimitive(PrimitiveType.Quad);
+            go.layer=5;
             go.name = name;
             UnityEngine.Object.Destroy(go.GetComponent<Collider>());
             go.transform.SetParent(parent, false);
@@ -49,7 +50,7 @@ namespace ParametricVR.UI
             tm.fontSize = 64;
             // rendered glyph height ~= characterSize * fontSize / 10, so solve
             // for characterSize given a target height in millimeters
-            tm.characterSize = charSizeMm * 0.001f * 10f / 64f;
+            tm.characterSize = charSizeMm * 0.001f * 15f / 64f;
             return tm;
         }
 
@@ -57,6 +58,7 @@ namespace ParametricVR.UI
             string caption, Action onClick)
         {
             var go = new GameObject("Button_" + caption);
+            go.layer=5;
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;
 
@@ -90,6 +92,7 @@ namespace ParametricVR.UI
             get => _label.text;
             set => _label.text = value;
         }
+        public void SetHover(bool hovered){if(_bg!=null)_bg.material.color=hovered?UI3D.ButtonHot:UI3D.ButtonColor;}
 
         public void OnPointerClick(Vector3 worldPoint)
         {

@@ -24,7 +24,8 @@ namespace ParametricVR.UI
         void Start()
         {
             const float w = 0.34f, rowH = 0.045f;
-            var panelH = 0.52f;
+            var panelH = 0.62f;
+            PanelDragHandle.Create(transform,panelH/2);
             UI3D.Quad(transform, Vector3.zero, new Vector2(w, panelH), UI3D.PanelColor, "bg");
 
             float y = panelH / 2f - 0.04f;
@@ -50,7 +51,7 @@ namespace ParametricVR.UI
                 TextAnchor.MiddleLeft, new Color(0.6f, 0.65f, 0.72f));
             y -= rowH;
             UI3D.Button(transform, new Vector3(-w / 2f + 0.09f, y, -0.003f), new Vector2(0.16f, 0.036f),
-                RigRefs.IsXR ? "Hold to speak (A)" : "Type prompt", OnPromptButton);
+                RigRefs.IsXR ? "Type / speak (A)" : "Type prompt", OnPromptButton);
             UI3D.Button(transform, new Vector3(w / 2f - 0.08f, y, -0.003f), new Vector2(0.13f, 0.036f),
                 "Ping server", PingServer);
             y -= rowH * 1.2f;
@@ -68,6 +69,9 @@ namespace ParametricVR.UI
             UI3D.Button(transform, new Vector3(0.07f, y, -0.003f), new Vector2(0.13f, 0.036f),
                 "Delete model", DeleteSelected);
             y -= rowH * 1.1f;
+            UI3D.Button(transform,new Vector3(-.095f,y,-.003f),new Vector2(.13f,.036f),"Backend URL",ConfigureServer);
+            UI3D.Button(transform,new Vector3(.07f,y,-.003f),new Vector2(.13f,.036f),"Recenter tools",()=>FindFirstObjectByType<WorkspaceLayout>()?.Recenter());
+            y-=rowH;
 
             _status = UI3D.Label(transform, new Vector3(-w / 2f + 0.02f, y, -0.002f),
                 AppStatus.Current, 7f, TextAnchor.MiddleLeft, new Color(0.55f, 0.85f, 0.6f));
@@ -99,7 +103,8 @@ namespace ParametricVR.UI
         {
             if (RigRefs.IsXR)
             {
-                AppStatus.Set("Hold the A button and speak, release to generate");
+                SpatialKeyboard.Open("Describe a part — or hold A to speak","",text=>
+                {if(!string.IsNullOrWhiteSpace(text)&&!VoiceCommands.TryExecute(text))StartCoroutine(BackendClient.Instance.GenerateFromPrompt(text));});
             }
             else
             {
@@ -112,11 +117,25 @@ namespace ParametricVR.UI
             var client = BackendClient.Instance;
             if (client != null) StartCoroutine(client.Ping());
         }
+        void ConfigureServer()
+        {
+            var client=BackendClient.Instance;if(client==null)return;
+            SpatialKeyboard.Open("Athena backend URL",client.baseUrl,text=>
+            {
+                if(!System.Uri.TryCreate(text.Trim(),System.UriKind.Absolute,out var uri)||(uri.Scheme!="http"&&uri.Scheme!="https"))
+                {AppStatus.Set("Enter an HTTP URL including port, such as http://192.168.1.20:8000");return;}
+                try{client.baseUrl=text.Trim().TrimEnd('/');System.IO.File.WriteAllText(System.IO.Path.Combine(Application.persistentDataPath,"server.txt"),client.baseUrl);StartCoroutine(client.Ping());}
+                catch(System.Exception e){AppStatus.Set("Backend setting failed: "+e.Message);}
+            });
+        }
 
         static void DeleteSelected()
         {
             var sel = ParametricModel.Selected;
             if (sel == null) { AppStatus.Set("Nothing selected"); return; }
+            ParametricVR.Interaction.AssemblySystem.StopSimulation();
+            WorkspaceHistory.Record();
+            ParametricVR.Interaction.AssemblySystem.Invalidate(sel);
             Destroy(sel.gameObject);
             AppStatus.Set("Deleted model");
         }
@@ -135,7 +154,7 @@ namespace ParametricVR.UI
                 var client = BackendClient.Instance;
                 if (client != null && !string.IsNullOrWhiteSpace(_typedPrompt))
                 {
-                    StartCoroutine(client.GenerateFromPrompt(_typedPrompt.Trim()));
+                    if(!VoiceCommands.TryExecute(_typedPrompt.Trim()))StartCoroutine(client.GenerateFromPrompt(_typedPrompt.Trim()));
                     _typedPrompt = "";
                     _showPromptBox = false;
                 }

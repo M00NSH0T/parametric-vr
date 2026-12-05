@@ -27,7 +27,7 @@ namespace ParametricVR.Parametric
             {
                 for (int s = 0; s <= segments; s++)
                 {
-                    float a = (float)s / segments * Mathf.PI * 2f;
+                    float a = s == segments ? 0 : (float)s / segments * Mathf.PI * 2f;
                     float x = Mathf.Cos(a) * profile[r].x;
                     float z = Mathf.Sin(a) * profile[r].x;
                     verts.Add(new Vector3(x, profile[r].y, z));
@@ -45,8 +45,9 @@ namespace ParametricVR.Parametric
                     int i2 = i0 + stride;
                     int i3 = i2 + 1;
                     // wind so outward faces are visible (profile radius on +X, revolve towards +Z)
-                    tris.Add(i0); tris.Add(i1); tris.Add(i2);
-                    tris.Add(i1); tris.Add(i3); tris.Add(i2);
+                    // A zero-radius ring is a pole, so only one triangle has area.
+                    if (profile[r].x > 0) { tris.Add(i0); tris.Add(i2); tris.Add(i1); }
+                    if (profile[r + 1].x > 0) { tris.Add(i1); tris.Add(i2); tris.Add(i3); }
                 }
             }
 
@@ -60,7 +61,8 @@ namespace ParametricVR.Parametric
         }
 
         /// <summary>
-        /// Extrude a closed 2D polygon (XZ plane, counter-clockwise) upward by height.
+        /// Extrude a closed 2D polygon in the XZ plane upward by height.
+        /// Either polygon winding is accepted; surface normals face outward.
         /// Caps are triangulated with a simple fan (convex polygons only).
         /// </summary>
         public static Mesh ExtrudeConvex(IReadOnlyList<Vector2> polygon, float height)
@@ -68,6 +70,12 @@ namespace ParametricVR.Parametric
             int n = polygon.Count;
             var verts = new List<Vector3>();
             var tris = new List<int>();
+            float signedArea = 0;
+            for (int i = 0; i < n; i++)
+            {
+                var a = polygon[i]; var b = polygon[(i + 1) % n];
+                signedArea += a.x * b.y - b.x * a.y;
+            }
 
             // side walls (duplicated verts for hard edges)
             for (int i = 0; i < n; i++)
@@ -99,6 +107,7 @@ namespace ParametricVR.Parametric
                 tris.Add(tStart); tris.Add(tStart + i + 1); tris.Add(tStart + i);
             }
 
+            if (signedArea < 0) ReverseWinding(tris);
             var mesh = new Mesh();
             mesh.SetVertices(verts);
             mesh.SetTriangles(tris, 0);
@@ -113,7 +122,7 @@ namespace ParametricVR.Parametric
             for (int i = 0; i < sides; i++)
             {
                 float a = (rotationDeg + 360f * i / sides) * Mathf.Deg2Rad;
-                // clockwise in XZ so ExtrudeConvex winding faces outward
+                // Clockwise in XZ; ExtrudeConvex normalizes the surface winding.
                 pts.Add(new Vector2(Mathf.Cos(-a) * circumRadius, Mathf.Sin(-a) * circumRadius));
             }
             return pts;
@@ -130,7 +139,7 @@ namespace ParametricVR.Parametric
             {
                 for (int s = 0; s <= segments; s++)
                 {
-                    float a = (float)s / segments * Mathf.PI * 2f;
+                    float a = s == segments ? 0 : (float)s / segments * Mathf.PI * 2f;
                     verts.Add(new Vector3(Mathf.Cos(a) * radius, y, Mathf.Sin(a) * radius));
                 }
             }
@@ -159,10 +168,10 @@ namespace ParametricVR.Parametric
             Ring(innerRadius, 0);        // 2 inner bottom
             Ring(innerRadius, height);   // 3 inner top
 
-            Quads(0, 1, false);  // outer wall
-            Quads(2, 3, true);   // inner wall (faces inward)
-            Quads(0, 2, true);   // bottom ring cap
-            Quads(1, 3, false);  // top ring cap
+            Quads(0, 1, true);   // outer wall
+            Quads(2, 3, false);  // inner wall (faces toward the bore)
+            Quads(0, 2, false);  // bottom ring cap
+            Quads(1, 3, true);   // top ring cap
 
             var mesh = new Mesh();
             mesh.SetVertices(verts);
@@ -170,6 +179,16 @@ namespace ParametricVR.Parametric
             mesh.RecalculateNormals();
             mesh.RecalculateBounds();
             return mesh;
+        }
+
+        static void ReverseWinding(List<int> triangles)
+        {
+            for (int i = 0; i < triangles.Count; i += 3)
+            {
+                int second = triangles[i + 1];
+                triangles[i + 1] = triangles[i + 2];
+                triangles[i + 2] = second;
+            }
         }
     }
 }

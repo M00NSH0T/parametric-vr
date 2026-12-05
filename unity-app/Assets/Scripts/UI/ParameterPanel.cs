@@ -17,7 +17,25 @@ namespace ParametricVR.UI
         readonly List<GameObject> _rows = new List<GameObject>();
         GameObject _bg;
         TextMesh _title;
+        UIButton _rails;
         ParametricModel _model;
+        int _displayedRevision = -1;
+        readonly Dictionary<string, TextMesh> _values = new Dictionary<string, TextMesh>();
+
+        void LateUpdate()
+        {
+            if (_model == null || _displayedRevision == _model.Revision) return;
+            _displayedRevision = _model.Revision;
+            foreach (var entry in _values)
+            {
+                var parameter = _model.Params.Get(entry.Key);
+                if (parameter != null && entry.Value != null)
+                    entry.Value.text = UnitsUtil.Format(parameter.value, parameter.unit);
+            }
+            // Keep existing controls alive while a face or slider is dragged.
+            foreach (var row in _rows)
+                row.GetComponentInChildren<ParamSlider>()?.SyncAll();
+        }
 
         void Start()
         {
@@ -30,18 +48,23 @@ namespace ParametricVR.UI
         void Rebuild(ParametricModel model)
         {
             _model = model;
+            _displayedRevision = -1;
+            _values.Clear();
             foreach (var row in _rows) Destroy(row);
             _rows.Clear();
             if (_bg != null) Destroy(_bg);
             if (_title != null) Destroy(_title.gameObject);
+            if(_rails!=null)Destroy(_rails.gameObject);
 
             int count = model?.Params.parameters.Count ?? 0;
             float panelH = 0.07f + count * RowH;
             _bg = UI3D.Quad(transform, Vector3.zero, new Vector2(Width, panelH), UI3D.PanelColor, "bg");
             _title = UI3D.Label(transform,
                 new Vector3(-Width / 2f + 0.02f, panelH / 2f - 0.03f, -0.002f),
-                model == null ? "No model selected" : $"Parameters — {model.DisplayName}", 10f);
+                model == null ? "No model selected" : "Parameters — "+(model.DisplayName.Length>16?model.DisplayName.Substring(0,16):model.DisplayName), 10f);
+            _rails=UI3D.Button(transform,new Vector3(Width/2-.04f,panelH/2-.03f,-.004f),new Vector2(.065f,.027f),"Rails",()=>{DimensionHandles.ShowRails=!DimensionHandles.ShowRails;DimensionHandles.AttachTo(_model);});
 
+            DimensionHandles.AttachTo(model);
             if (model == null) return;
 
             float y = panelH / 2f - 0.07f;
@@ -65,6 +88,7 @@ namespace ParametricVR.UI
             var valueLabel = UI3D.Label(row.transform, new Vector3(Width / 2f - 0.105f, 0.008f, 0),
                 UnitsUtil.Format(p.value, p.unit), 7f, TextAnchor.MiddleRight,
                 new Color(0.65f, 0.85f, 1f));
+            _values[p.name] = valueLabel;
 
             UI3D.Button(row.transform, new Vector3(Width / 2f - 0.075f, 0.008f, 0), new Vector2(0.028f, 0.028f),
                 "-", () => Nudge(p, -1, valueLabel));
@@ -73,6 +97,7 @@ namespace ParametricVR.UI
 
             // slider rail
             var slider = new GameObject("Slider");
+            slider.layer=5;
             slider.transform.SetParent(row.transform, false);
             slider.transform.localPosition = new Vector3(0, -0.014f, 0);
             var s = slider.AddComponent<ParamSlider>();
@@ -87,10 +112,9 @@ namespace ParametricVR.UI
         void Nudge(ParameterDef p, int dir, TextMesh valueLabel)
         {
             if (_model == null) return;
+            WorkspaceHistory.Record();
             _model.SetParameter(p.name, p.value + dir * p.EffectiveStep);
             valueLabel.text = UnitsUtil.Format(p.value, p.unit);
-            // refresh slider knob
-            GetComponentInChildren<ParamSlider>()?.SyncAll();
         }
     }
 
@@ -128,7 +152,7 @@ namespace ParametricVR.UI
 
         public void SyncAll() => SyncKnob();
 
-        public void OnDragStart(Vector3 worldPoint) => ApplyFromWorld(worldPoint);
+        public void OnDragStart(Vector3 worldPoint) {WorkspaceHistory.Record();ApplyFromWorld(worldPoint);}
 
         public void OnDrag(Vector3 projectedPoint, Ray pointerRay)
         {

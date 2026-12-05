@@ -36,6 +36,14 @@ namespace ParametricVR.Voice
 
         void StartRecording()
         {
+#if UNITY_ANDROID && !UNITY_EDITOR
+            if(!UnityEngine.Android.Permission.HasUserAuthorizedPermission(UnityEngine.Android.Permission.Microphone))
+            {
+                UnityEngine.Android.Permission.RequestUserPermission(UnityEngine.Android.Permission.Microphone);
+                AppStatus.Set("Allow microphone access, then hold A again");
+                return;
+            }
+#endif
             if (Microphone.devices.Length == 0)
             {
                 AppStatus.Set("No microphone found");
@@ -73,6 +81,7 @@ namespace ParametricVR.Voice
                     return;
                 }
                 AppStatus.Set($"Heard: \"{text}\"");
+                if(VoiceCommands.TryExecute(text))return;
                 StartCoroutine(client.GenerateFromPrompt(text));
             }));
         }

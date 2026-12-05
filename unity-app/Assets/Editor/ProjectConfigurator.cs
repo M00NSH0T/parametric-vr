@@ -25,6 +25,12 @@ namespace ParametricVR.EditorTools
             PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
             PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel29;
+            // Classic Activity avoids a separate GameActivity native build and
+            // remains supported by Unity 6 and the OVR runtime.
+            PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.Activity;
+            // Quest's XR compositor owns presentation timing. Do not add the
+            // phone-display Swappy native frame-pacing library to this VR player.
+            PlayerSettings.Android.optimizedFramePacing = false;
             PlayerSettings.SetGraphicsAPIs(BuildTarget.Android,
                 new[] { UnityEngine.Rendering.GraphicsDeviceType.Vulkan });
             PlayerSettings.colorSpace = ColorSpace.Linear;
@@ -32,12 +38,22 @@ namespace ParametricVR.EditorTools
 
             // Allow cleartext HTTP to the LAN backend during development.
             PlayerSettings.insecureHttpOption = InsecureHttpOption.AlwaysAllowed;
+            // Meta otherwise injects an NSC policy that denies LAN HTTP even
+            // when usesCleartextTraffic and Unity's transport setting allow it.
+            var metaConfig=OVRProjectConfig.CachedProjectConfig;
+            if(metaConfig!=null)
+            {
+                metaConfig.enableNSCConfig=true;
+                metaConfig.securityXmlPath="Assets/NetworkSecurity/lan_network_security_config.xml";
+                EditorUtility.SetDirty(metaConfig);
+            }
 
             EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
 
             // Runtime-created materials use Shader.Find, so these shaders must
             // survive build-time stripping.
-            ForceIncludeShaders("Standard", "Unlit/Color", "Sprites/Default");
+            ForceIncludeShaders("Standard", "Unlit/Color", "Sprites/Default", "Unlit/Texture",
+                "glTF/PbrMetallicRoughness", "glTF/PbrSpecularGlossiness", "glTF/Unlit");
 
             Debug.Log("[ParametricVR] Project configured. Now run the Meta XR " +
                       "Project Setup Tool (Edit > Project Settings > Meta XR) and " +
@@ -54,7 +70,7 @@ namespace ParametricVR.EditorTools
             foreach (var name in shaderNames)
             {
                 var shader = Shader.Find(name);
-                if (shader == null) continue;
+                if (shader == null) throw new System.InvalidOperationException("Required runtime shader missing: "+name);
                 bool present = Enumerable.Range(0, included.arraySize).Any(i =>
                     included.GetArrayElementAtIndex(i).objectReferenceValue == shader);
                 if (!present)
@@ -66,9 +82,15 @@ namespace ParametricVR.EditorTools
             serialized.ApplyModifiedProperties();
         }
 
+        public static void BuildQuestForValidation()
+        {
+            BuildApk();EditorApplication.Exit(0);
+        }
+
         [MenuItem("ParametricVR/2. Build Quest APK")]
         public static void BuildApk()
         {
+            Configure();AssetDatabase.SaveAssets();
             var options = new BuildPlayerOptions
             {
                 scenes = new[] { ScenePath },
@@ -80,6 +102,8 @@ namespace ParametricVR.EditorTools
             Debug.Log($"[ParametricVR] Build result: {report.summary.result}, " +
                       $"size {report.summary.totalSize / (1024 * 1024)} MB, " +
                       $"output {report.summary.outputPath}");
+            if(report.summary.result!=UnityEditor.Build.Reporting.BuildResult.Succeeded)
+                throw new System.InvalidOperationException("Quest APK build failed; see the build log");
         }
     }
 }

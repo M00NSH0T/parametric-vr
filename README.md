@@ -1,9 +1,18 @@
 # Parametric VR
 
+Project memory and feature-by-feature technical requirements are maintained in
+[the project corpus](docs/corpus/README.md), distinguishing owner-confirmed goals from draft details and current implementation.
+
 A mixed-reality parametric design tool for Meta Quest 3, with an AI backend
 that turns spoken or typed descriptions ("make a 3/4 inch socket wrench") into
 editable parametric CAD models you can resize with sliders and grabbable
 dimension handles, then export as STL/STEP for 3D printing or machining.
+
+The integrated workbench adds object-relative push/pull, assembly mates and
+rigid-body robotics, stress/strain FEA, laminar fluid previews, workspace history,
+and search-first camera acquisition. Tony Stark's holographic workshop is the
+owner's experience reference. Start with the [workbench guide](docs/corpus/WORKBENCH_GUIDE.md)
+and review [implemented scope and validation limits](docs/corpus/IMPLEMENTATION_STATUS.md).
 
 ## Repository layout
 
@@ -39,7 +48,8 @@ uv run pytest                 # all tests pass with no API key
 .\run.ps1                     # serves on http://0.0.0.0:8000
 ```
 
-- No key: canned templates only. `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`
+- No key: local/canned templates, exact template conversion, numerical analysis
+  and rigid-body mechanics work. `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`
   enables free-form AI generation; `OPENAI_API_KEY` also enables voice
   transcription (Whisper).
 - API: `GET /health`, `POST /generate {prompt}`,
@@ -90,7 +100,7 @@ STEP or STL.
 3. Open **Edit → Project Settings → Meta XR** and apply all recommended fixes
    (this enables the OpenXR loader, passthrough support, and Quest manifest
    entries).
-4. Point the app at your backend: edit the `serverUrl` field on the `App`
+4. Point the app at your backend: use **Backend URL** in the app, edit the `serverUrl` field on the `App`
    object in `Assets/Scenes/Main.unity`, or (on device) write the URL into
    `Android/data/com.parametricvr.app/files/server.txt`.
 5. Build: **ParametricVR → 2. Build Quest APK**, then install with
@@ -105,7 +115,10 @@ to use buttons and sliders, `G` to drag a model, `R` + mouse to spin it,
 ### On the headset
 
 - **Right controller trigger** — laser pointer: select models, press buttons, drag sliders and dimension handles
-- **Grip** — grab a model to move/rotate it; grab with both hands to scale
+- **Grip** — freely move/rotate a part. Empty left grip moves the design space;
+  both empty grips magnify the view. **View 1:1** restores physical scale.
+- **Push / pull** — amber grips and supported faces edit named dimensions
+- **X / Y** — undo / redo; contextual palettes expose robotics, analysis and camera
 - **Hold A** — push-to-talk: describe a part, release to generate
 - Files: exports land in `Android/data/com.parametricvr.app/files/exports`,
   imports (STL/OBJ/GLB) are read from `.../files/imports` (push via SideQuest or adb).
@@ -162,9 +175,25 @@ CAD use. This imports reference geometry into the workspace. The hinge test
 stand runs its own defined fixture and servo proxy. The ROBOTIS XL330-M288-T
 is one bench-actuator reference with a 20 × 34 × 26 mm published envelope.
 
-## Roadmap (later phases)
+## Product goals and roadmap
 
-Measurement (BLE calipers + controller-tip measuring bound to parameters),
-scan-and-infer from passthrough camera, sculpting and physics checks,
-one-click slicer handoff (PrusaSlicer/OrcaSlicer CLI), and AR assembly with
-spatial anchors. See `.cursor/plans/` history for the full phased plan.
+ShapesXR and Gravity Sketch are the owner's interaction references for the
+target spatial creation/editing experience. See the corpus's
+[interaction reference review](docs/corpus/INTERACTION_REFERENCES.md) for the
+official-source patterns and proposed controller/workspace requirements.
+
+Owner-confirmed goals include direct controller push/pull and free spatial
+alignment, geometry-driven mating with general assembly physics, stress/strain
+FEA, fluid dynamics, and Quest camera acquisition that searches online for an
+existing model before generating one from guided 360-degree object capture.
+The wing hinge is an example/template and testbed for broader physics features.
+The integrated first tool set implements bounded versions of these workflows;
+the remaining fidelity, headset and provider checks are recorded in
+[implementation status](docs/corpus/IMPLEMENTATION_STATUS.md). This is a prototype
+engineering workbench; numerical completion does not establish validated design accuracy.
+
+Other roadmap items include measurement (BLE calipers and controller-tip
+measuring bound to parameters), sculpting, one-click slicer handoff
+(PrusaSlicer/OrcaSlicer CLI), and AR assembly with spatial anchors. Their scope
+and priority remain open. The previously referenced `.cursor/plans/` directory
+is absent from this checkout; use the corpus for current project requirements.
