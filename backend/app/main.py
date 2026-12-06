@@ -23,7 +23,7 @@ from .schemas import (GenerateRequest, ModelResponse, ParameterDef,
                       RegenerateRequest, TranscribeResponse)
 from .step_import import MAX_STEP_BYTES, step_to_glb
 from .analysis import AnalysisRequest, solve_fea, solve_cfd
-from . import jobs, acquisition, robotics, hardware, cad_operations, runtime_control, components
+from . import jobs, acquisition, robotics, hardware, cad_operations, runtime_control, components, gearing
 from .mcp_server import mcp, http_app as mcp_http_app
 from .local_cad import LocalCadRequest, source as local_cad_source
 
@@ -44,6 +44,8 @@ app.include_router(hardware.router)
 app.include_router(cad_operations.router)
 app.include_router(runtime_control.router)
 app.include_router(components.router)
+app.include_router(gearing.router)
+from . import drawings; app.include_router(drawings.router)
 app.mount('/mcp',mcp_http_app)
 CAD_PART_PREFIX = re.compile(r"^cad part\b[\s,:.!—–-]*", re.IGNORECASE)
 

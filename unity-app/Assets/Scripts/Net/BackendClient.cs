@@ -87,6 +87,7 @@ namespace ParametricVR.Net
                 task.Result, pos);
             if (model == null) yield break; // CreateRemote reported the reason
             if (resp.density_kg_m3 > 0) model.DensityKgM3 = resp.density_kg_m3;
+            if (!string.IsNullOrEmpty(resp.kind)) model.LibraryKind = resp.kind;
             AppStatus.Set(string.IsNullOrEmpty(resp.notes) ? $"Created: {resp.name}" : $"Created: {resp.name} · {resp.notes}");
             created?.Invoke(model);
         }
@@ -103,7 +104,7 @@ namespace ParametricVR.Net
                 if(model==null)yield break; // keep the local part; CreateRemote reported why
                 model.transform.rotation=previous.transform.rotation;model.InstanceId=previous.InstanceId;model.GroupId=previous.GroupId;
                 model.IsLocked=previous.IsLocked;model.ComponentRole=previous.ComponentRole;model.JointAxis=previous.JointAxis;model.JointPivot=previous.JointPivot;
-                model.HardwareId=previous.HardwareId;model.Provenance=previous.Provenance;model.ScaleCalibrated=previous.ScaleCalibrated;model.DensityKgM3=previous.DensityKgM3;model.CollisionShape=previous.CollisionShape;
+                model.HardwareId=previous.HardwareId;model.LibraryKind=previous.LibraryKind;model.Provenance=previous.Provenance;model.ScaleCalibrated=previous.ScaleCalibrated;model.DensityKgM3=previous.DensityKgM3;model.CollisionShape=previous.CollisionShape;
                 previous.gameObject.SetActive(false);Destroy(previous.gameObject);
                 AppStatus.Set("Exact CAD solid ready — parameter edits and STEP export enabled");
             }
@@ -289,5 +290,7 @@ namespace ParametricVR.Net
         /// <summary>Optional (library components): physics density giving the real part's mass, and assumptions to show.</summary>
         public float density_kg_m3;
         public string notes;
+        /// <summary>Parts-library family for library components (empty otherwise).</summary>
+        public string kind;
     }
 }

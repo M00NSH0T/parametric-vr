@@ -43,6 +43,7 @@ namespace ParametricVR.UI
             var pages=new[]{"Joints","Drives","Simulate","Motor import"};
             for(int i=0;i<pages.Length;i++){string page=pages[i];_tabs[page]=UI3D.Button(_content.transform,new Vector3(-.2025f+i*.135f,.262f,-.004f),new Vector2(.128f,.036f),page,()=>ShowPage(page));}
             _info=UI3D.Label(_content.transform,new Vector3(-.25f,-.2f,-.003f),"",6);
+            CameraFeed.AttachScreen(_content.transform,new Vector3(0,-.4f,-.004f),new Vector2(.28f,.21f));
             ShowPage("Joints");_content.SetActive(false);
         }
         readonly System.Collections.Generic.Dictionary<string,UIButton> _tabs=new System.Collections.Generic.Dictionary<string,UIButton>();
@@ -89,6 +90,7 @@ namespace ParametricVR.UI
                 B(0,3,"Density · "+(model!=null?F(model.DensityKgM3):"—")+" kg/m³",()=>{if(model==null)return;Number("Part density (kg/m³)",model.DensityKgM3,"count",v=>{if(v<1||v>25000)return;AssemblySystem.StopSimulation();WorkspaceHistory.Record();model.DensityKgM3=v;});});
                 B(1,3,"Record motion CSV",RobotDrives.ToggleRecording);
                 B(0,4,"Motor playground",CreateDemo);
+                B(1,4,CameraFeed.Active?"Camera view · off":"Camera view (selected)",()=>CameraFeed.Toggle(CameraFeed.Active?CameraFeed.Source:model));
             }
             else
             {
@@ -114,7 +116,8 @@ namespace ParametricVR.UI
             {
                 text+=$"{link.kind} · {link.drive}: target {link.target:0.###} {DriveUnit(link)} · {EffortLabel(link)} {EffortValue(link)}\n";
                 if(link.drive=="pneumatic")text+=$"Static piston force {link.target*1000*RobotDrives.PneumaticArea(link):0.#} N (pressure × bore area)\n";
-                var hinge=model.GetComponent<HingeJoint>();if(hinge!=null&&AssemblySystem.IsSimulating)text+=$"Position {RobotDrives.Position(link):0.#}° | speed {hinge.velocity/6:0.#} rpm\n";
+                var hinge=link.joint as HingeJoint;if(hinge!=null&&AssemblySystem.IsSimulating)text+=$"Position {RobotDrives.Position(link):0.#}° | speed {hinge.velocity/6:0.#} rpm\n";
+                if(link.kind=="slider"&&AssemblySystem.IsSimulating)text+=$"Slider position {RobotDrives.SliderPosition(link)*1000:0.#} mm of ±{link.stroke*500:0.#} mm\n";
             }
             else text+="Select a driven rotor or slider.\n";
             if(VehicleControl.Active)text+="Test drive: "+VehicleControl.Status+"\n";
@@ -186,9 +189,10 @@ namespace ParametricVR.UI
         }
         void Drive(string mode)
         {
-            var link=AssemblySystem.Driven(ParametricModel.Selected);if(link==null){AppStatus.Set("Create a revolute or slider mate on the driven part first");return;}
             bool sliderMode=mode=="linear"||mode=="pneumatic";
-            if(sliderMode!=(link.kind=="slider")&&mode!="off"){AppStatus.Set("Linear / air drives need a slider; motors, servos and rotors need a revolute joint");return;}
+            // A part may carry several joints (piston: wrist pin and slider); the drive picks its kind.
+            var link=AssemblySystem.Driven(ParametricModel.Selected,mode);
+            if(link==null){AppStatus.Set(mode=="off"?"Create a revolute or slider mate on the driven part first":sliderMode?"Linear / air drives need a slider mate on this part (piston in a bore)":"Motors, servos and rotors need a revolute mate on this part");return;}
             WorkspaceHistory.Record();link.drive=mode;
             switch(mode)
             {
@@ -209,7 +213,7 @@ namespace ParametricVR.UI
         }
         void Couple()
         {
-            var model=ParametricModel.Selected;if(model==null||AssemblySystem.Driven(model)==null){AppStatus.Set("Select a shaft with a revolute mate");return;}
+            var model=ParametricModel.Selected;if(model==null||AssemblySystem.Driven(model,"motor")==null){AppStatus.Set("Select a shaft with a revolute mate");return;}
             if(_gearFirst==null){_gearFirst=model.InstanceId;AppStatus.Set("Select the other revolute shaft, then Couple two shafts again");return;}
             if(_gearFirst==model.InstanceId){AppStatus.Set("Select a different shaft");return;}
             if(!_ratioOverride)

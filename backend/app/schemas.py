@@ -34,6 +34,9 @@ class ModelResponse(BaseModel):
     # Defaults are 0 / "" rather than null: Unity's JsonUtility reads plain fields.
     density_kg_m3: float = 0
     notes: str = ""
+    # Library family the part came from (components only), so the headset can recognise
+    # gears, gearboxes and other parts with a mating interface.
+    kind: str = ""
 
 
 class TranscribeResponse(BaseModel):

@@ -18,8 +18,15 @@ namespace ParametricVR.Interaction
         const float MaxDistance = 6f;
         LineRenderer _laser;
         IPointerDraggable _dragTarget;
+        // Sweep selection (survey V16: Blocks line select, Maquette needle): parts touched by the ray while the trigger is held.
+        readonly System.Collections.Generic.HashSet<ParametricModel> _sweepSeen=new System.Collections.Generic.HashSet<ParametricModel>();
         float _dragDepth;
         public static bool NearDragging { get; private set; }
+        /// <summary>The dimension grip or value label the ray is on this frame (the stick fine-tunes it).</summary>
+        public static DimensionFocusTarget HoverDimension { get; private set; }
+        /// <summary>The fabrication station when the ray is on it (the stick moves it nearer or farther).</summary>
+        public static FabricationStation HoverStation { get; private set; }
+        public static Ray LastRay { get; private set; }
         ParametricModel _hover;
         UIButton _hoverButton;
         string _hoverDimensionKey="";
@@ -41,12 +48,16 @@ namespace ParametricVR.Interaction
 
         void Update()
         {
+            HoverDimension=null;HoverStation=null;
             if(ControllerToolbelt.QuickOpen){_laser.enabled=false;return;}
+            // The sketch tool reads the trigger itself; the laser still shows where it points.
+            bool sketching=SketchTool.CapturesPointer||PathCopy.CapturesPointer;
             if (!TryGetRay(out var ray, out bool pressed, out bool down, out bool up))
             {
                 _laser.enabled = false;
                 return;
             }
+            LastRay=ray;
 
             bool hitSomething = Physics.Raycast(ray, out var hit, MaxDistance);
             bool near=false;
@@ -59,6 +70,7 @@ namespace ParametricVR.Interaction
             if(hover!=_hover){if(_hover!=null)_hover.SetHighlight(false);_hover=hover;if(_hover!=null)_hover.SetHighlight(true);}
             var button=hitSomething?hit.collider.GetComponentInParent<UIButton>():null;
             var dimension=hitSomething?hit.collider.GetComponentInParent<DimensionFocusTarget>():null;
+            HoverDimension=dimension;HoverStation=hitSomething?hit.collider.GetComponentInParent<FabricationStation>():null;
             string dimensionKey=dimension!=null&&dimension.Model!=null?dimension.Model.InstanceId+":"+dimension.Parameter:"";
             if(dimensionKey!=_hoverDimensionKey){_hoverDimensionKey=dimensionKey;if(dimension!=null&&!ThumbstickDimensionEditor.Adjusting)dimension.Focus();}
             if(button!=_hoverButton){if(_hoverButton!=null)_hoverButton.SetHover(false);_hoverButton=button;if(button!=null)button.SetHover(true);}
@@ -74,7 +86,7 @@ namespace ParametricVR.Interaction
                 _laser.enabled = false;
             }
 
-            if (down && hitSomething)
+            if (down && hitSomething && !sketching)
             {
                 var draggable = hit.collider.GetComponentInParent<IPointerDraggable>();
                 if(draggable is FacePushPull)draggable=null;
@@ -98,7 +110,8 @@ namespace ParametricVR.Interaction
                     clickable?.OnPointerClick(hit.point);
 
                     var model = hit.collider.GetComponentInParent<ParametricModel>();
-                    if (model != null && ParametricVR.UI.CadToolsPanel.TryPlace(model, hit.point, hit.normal)) { }
+                    if (model != null && (FastenTool.TryPlace(model, hit.point, hit.normal) || GearMesh.TryPick(model) || MeasureTool.TryPick(model, hit.point, hit.normal) || CombineTool.TryPick(model))) { }
+                    else if (model != null && ParametricVR.UI.CadToolsPanel.TryPlace(model, hit.point, hit.normal)) { }
                     else if (model != null)
                     {
                         model.Select(toggle: true);
@@ -109,6 +122,17 @@ namespace ParametricVR.Interaction
                 }
             }
 
+            if (down)
+            {
+                _sweepSeen.Clear();
+                var first = hitSomething ? hit.collider.GetComponentInParent<ParametricModel>() : null;
+                if (first != null) _sweepSeen.Add(first);
+            }
+            else if (pressed && _dragTarget == null && SpatialSelection.Multi && hitSomething && !sketching)
+            {
+                var swept = hit.collider.GetComponentInParent<ParametricModel>();
+                if (swept != null && _sweepSeen.Add(swept) && !SpatialSelection.Contains(swept)) { swept.Select(); Interaction.Haptics.Pulse(.2f, .015f); }
+            }
             if (pressed && _dragTarget != null)
             {
                 _dragTarget.OnDrag(ray.origin + ray.direction * _dragDepth, ray);

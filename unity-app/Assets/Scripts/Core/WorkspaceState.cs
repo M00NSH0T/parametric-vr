@@ -17,7 +17,7 @@ namespace ParametricVR.Core
         // instead of re-reading every vertex on each recorded edit.
         static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Mesh, MeshData> Cache =
             new System.Runtime.CompilerServices.ConditionalWeakTable<Mesh, MeshData>();
-        public bool IsEmpty => vertices == null || triangles == null || vertices.Length < 9 || triangles.Length < 3;
+        [Newtonsoft.Json.JsonIgnore] public bool IsEmpty => vertices == null || triangles == null || vertices.Length < 9 || triangles.Length < 3;
         public static MeshData FromMesh(Mesh mesh)
         {
             if (mesh == null) return new MeshData();
@@ -48,15 +48,18 @@ namespace ParametricVR.Core
         public Quaternion rotation;
         public bool locked;
         public string role,group;
+        public string paint;
         public Vector3 axis,pivot;
         public float density;
         public bool calibrated;
         /// <summary>Physics contact shape: auto, convex (round wheels) or voxel.</summary>
         public string collision;
         /// <summary>Library motor/servo output (type, shaft diameter mm, assumed rpm / torque).</summary>
-        public string outputType;public float shaftMm,ratedRpm,ratedTorque;
+        public string outputType;public float shaftMm,ratedRpm,ratedTorque,secondsPer60,cameraFov;
         /// <summary>True when a backend part was captured before its rebuild returned.</summary>
         public bool stale;
+        /// <summary>Parts-library family (gear_spur, std_hex_nut ...) of a library part, for gear meshing and the BOM.</summary>
+        public string kind;
         public MeshData mesh;
     }
     [Serializable] public class WorkspaceSnapshot
@@ -65,6 +68,8 @@ namespace ParametricVR.Core
         public ModelSnapshot[] models;
         public MateData[] mates;
         public GearData[] gears;
+        public VariableData[] variables;
+        public BindingData[] bindings;
     }
 
     public static class WorkspaceState
@@ -107,10 +112,10 @@ namespace ParametricVR.Core
             return new WorkspaceSnapshot { models = UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None)
                 .Select(m=>new ModelSnapshot { id=m.InstanceId,name=m.DisplayName,template=m.TemplateId,remote=m.RemoteId,
                     position=m.transform.localPosition,rotation=m.transform.localRotation,locked=m.IsLocked,
-                    parameters=JsonUtility.ToJson(m.Params),provenance=m.Provenance,hardware=m.HardwareId,mesh=MeshData.FromMesh(m.GeometryMesh()),
-                    role=m.ComponentRole,axis=m.JointAxis,pivot=m.JointPivot,group=m.GroupId,density=m.DensityKgM3,calibrated=m.ScaleCalibrated,collision=m.CollisionShape,outputType=m.OutputType,shaftMm=m.ShaftDiameterMm,ratedRpm=m.RatedRpm,ratedTorque=m.RatedTorqueNm,
+                    parameters=JsonUtility.ToJson(m.Params),provenance=m.Provenance,hardware=m.HardwareId,kind=m.LibraryKind,paint=ParametricVR.Interaction.Appearance.Save(m),mesh=MeshData.FromMesh(m.GeometryMesh()),
+                    role=m.ComponentRole,axis=m.JointAxis,pivot=m.JointPivot,group=m.GroupId,density=m.DensityKgM3,calibrated=m.ScaleCalibrated,collision=m.CollisionShape,outputType=m.OutputType,shaftMm=m.ShaftDiameterMm,ratedRpm=m.RatedRpm,ratedTorque=m.RatedTorqueNm,secondsPer60=m.SecondsPer60Deg,cameraFov=m.CameraFovDeg,
                     stale=m.IsRemote&&!m.IsCurrent }).ToArray(),
-                mates=AssemblySystem.Capture(),gears=RobotDrives.Capture() };
+                mates=AssemblySystem.Capture(),gears=RobotDrives.Capture(),variables=ParametricVR.UI.Variables.Capture(),bindings=ParametricVR.UI.Variables.CaptureBindings() };
         }
         public static void Restore(WorkspaceSnapshot snapshot)
         {
@@ -140,6 +145,7 @@ namespace ParametricVR.Core
             foreach(var m in snapshot.models) ParametricModel.Restore(m);
             AssemblySystem.Restore(snapshot.mates);
             RobotDrives.Restore(snapshot.gears);
+            ParametricVR.UI.Variables.Restore(snapshot.variables,snapshot.bindings);
             if(selectedId!=null)UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).FirstOrDefault(m=>m.InstanceId==selectedId)?.Select();
         }
         public static void Save()
@@ -166,8 +172,11 @@ namespace ParametricVR.Core
     {
         static readonly List<WorkspaceSnapshot> Past=new List<WorkspaceSnapshot>(), Future=new List<WorkspaceSnapshot>();
         public static bool Restoring;
+        /// <summary>Counts recorded edits (autosave writes when it moved).</summary>
+        public static int Changes{get;private set;}
         public static void Record()
         {
+            Changes++;
             if (Restoring || WorkspaceState.Models == null || AssemblySystem.IsSimulating) return;
             Past.Add(WorkspaceState.Capture()); if(Past.Count>24) Past.RemoveAt(0); Future.Clear();
         }

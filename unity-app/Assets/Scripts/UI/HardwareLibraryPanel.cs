@@ -12,7 +12,7 @@ namespace ParametricVR.UI
     [Serializable] public class HardwareCatalog {public HardwarePart[] parts;}
     [Serializable] class HardwareModel {public string name,hardware_id,glb_b64,provenance,supplier_url;public bool scale_verified;public HardwareOutput output;}
     /// <summary>Output shaft of a motor/servo in the supplier mesh's glTF frame (mm, Y up); ratings are assumptions.</summary>
-    [Serializable] public class HardwareOutput {public string type,frame,note;public float[] axis,pivot_mm;public float shaft_diameter_mm,no_load_rpm,stall_torque_nm,range_deg;public bool double_shaft;}
+    [Serializable] public class HardwareOutput {public string type,frame,note;public float[] axis,pivot_mm;public float shaft_diameter_mm,no_load_rpm,stall_torque_nm,range_deg,seconds_per_60deg,hfov_deg;public bool double_shaft;}
     [Serializable] class HardwareMountRequest {public float thickness_mm=3,margin_mm=8;}
     public class HardwareLibraryPanel : MonoBehaviour
     {
@@ -90,8 +90,9 @@ namespace ParametricVR.UI
                         // glTFast maps glTF (x,y,z) to Unity (-x,y,z).
                         model.JointAxis=new Vector3(-output.axis[0],output.axis[1],output.axis[2]).normalized;
                         model.JointPivot=new Vector3(-output.pivot_mm[0],output.pivot_mm[1],output.pivot_mm[2])*.001f;
-                        model.RatedRpm=output.no_load_rpm;model.RatedTorqueNm=output.stall_torque_nm;model.OutputType=output.type;model.ShaftDiameterMm=output.shaft_diameter_mm;
-                        AppStatus.Set(result.name+" placed with its output shaft marked. Mate a wheel, horn or arm with Robotics › Joints › Revolute, then add a "+(output.type=="servo"?"servo":"motor")+" drive (rating assumed).");
+                        model.RatedRpm=output.no_load_rpm;model.RatedTorqueNm=output.stall_torque_nm;model.OutputType=output.type;model.ShaftDiameterMm=output.shaft_diameter_mm;model.SecondsPer60Deg=output.seconds_per_60deg;model.CameraFovDeg=output.hfov_deg;
+                        AppStatus.Set(output.type=="camera"?result.name+" placed with its lens marked. Fix it to the chassis with Auto mate, then Robotics › Simulate › Camera view shows its picture.":
+                            result.name+" placed with its output shaft marked. Mate a wheel, horn or arm with Robotics › Joints › Revolute, then add a "+(output.type=="servo"?"servo":"motor")+" drive (rating assumed).");
                     }
                     else AppStatus.Set("Hardware placed · grip to position, then Make strap mount. Confirm physical variant and fit.");
                 }

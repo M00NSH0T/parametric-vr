@@ -97,6 +97,56 @@ namespace ParametricVR.UI
             return tm;
         }
 
+        // ---- Icons (owner request: graphical menus, a gear icon for gears, few words) ----
+        // Tool glyphs are white alpha shapes in Resources/Icons (backend/tools/draw_glyphs.py), tinted by role
+        // so colour carries meaning: blue view, purple create, amber edit, green run, red delete.
+        public static readonly Color ViewTint=new Color(.42f,.74f,1f),CreateTint=new Color(.76f,.6f,1f),EditTint=new Color(1f,.74f,.3f),
+            RunTint=new Color(.42f,.92f,.55f),DangerTint=new Color(1f,.45f,.45f);
+        static readonly System.Collections.Generic.Dictionary<string,Texture2D> Glyphs=new System.Collections.Generic.Dictionary<string,Texture2D>();
+        static readonly System.Collections.Generic.Dictionary<(int,Color),Material> IconMaterials=new System.Collections.Generic.Dictionary<(int,Color),Material>();
+        static Mesh _iconMesh;
+        /// <summary>A tool glyph by name (null when missing; callers fall back to a caption).</summary>
+        public static Texture2D Glyph(string name)
+        {
+            if(string.IsNullOrEmpty(name))return null;
+            if(!Glyphs.TryGetValue(name,out var texture)){texture=Resources.Load<Texture2D>("Icons/"+name);if(texture!=null)texture.wrapMode=TextureWrapMode.Clamp;Glyphs[name]=texture;}
+            return texture;
+        }
+        public static Material IconMaterial(Texture texture,Color tint)
+        {
+            var key=(texture.GetInstanceID(),tint);
+            if(!IconMaterials.TryGetValue(key,out var material)||material==null)
+            {material=new Material(Shader.Find("Sprites/Default")){mainTexture=texture,color=tint,name="Icon "+texture.name};IconMaterials[key]=material;}
+            return material;
+        }
+        /// <summary>A flat textured square (alpha-blended) facing -Z like the panels.</summary>
+        public static MeshRenderer Icon(Transform parent,Vector3 localPos,float size,Texture texture,Color tint)
+        {
+            if(_iconMesh==null)
+            {
+                _iconMesh=new Mesh{name="Icon quad"};
+                _iconMesh.vertices=new[]{new Vector3(-.5f,-.5f),new Vector3(-.5f,.5f),new Vector3(.5f,.5f),new Vector3(.5f,-.5f)};
+                _iconMesh.uv=new[]{new Vector2(0,0),new Vector2(0,1),new Vector2(1,1),new Vector2(1,0)};
+                _iconMesh.triangles=new[]{0,1,2,0,2,3};_iconMesh.RecalculateNormals();_iconMesh.RecalculateBounds();
+            }
+            var go=new GameObject("Icon");go.layer=5;go.transform.SetParent(parent,false);go.transform.localPosition=localPos;go.transform.localScale=new Vector3(size,size,1);
+            go.AddComponent<MeshFilter>().sharedMesh=_iconMesh;var renderer=go.AddComponent<MeshRenderer>();
+            renderer.shadowCastingMode=UnityEngine.Rendering.ShadowCastingMode.Off;renderer.receiveShadows=false;
+            if(texture!=null)renderer.sharedMaterial=IconMaterial(texture,tint);else renderer.enabled=false;
+            return renderer;
+        }
+        /// <summary>Icon tile: the picture fills the top, one short word underneath. With no picture
+        /// (glyph missing, or a library icon still downloading) the caption sits in the middle.</summary>
+        public static UIButton IconButton(Transform parent,Vector3 localPos,Vector2 size,string glyph,string caption,Action onClick,Color? tint=null)
+        {
+            var button=Button(parent,localPos,size,caption,onClick);
+            float picture=Mathf.Min(size.x*.8f,size.y*.62f);
+            var icon=Icon(button.transform,new Vector3(0,size.y*.5f-picture*.5f-size.y*.06f,-.0025f),picture,null,Color.white);
+            button.AttachIcon(icon,size,tint??TextColor);
+            button.SetIcon(Glyph(glyph));
+            return button;
+        }
+
         public static UIButton Button(Transform parent, Vector3 localPos, Vector2 size,
             string caption, Action onClick)
         {
@@ -137,6 +187,18 @@ namespace ParametricVR.UI
         {
             get => _label.text;
             set => _label.text = value;
+        }
+        MeshRenderer _icon;Vector2 _size;Color _tint=Color.white;
+        public void AttachIcon(MeshRenderer icon,Vector2 size,Color tint){_icon=icon;_size=size;_tint=tint;}
+        /// <summary>Show a picture (a glyph, tinted, or a coloured library icon with tint white), moving
+        /// the caption under it; null shows the caption alone, centred.</summary>
+        public void SetIcon(Texture texture,Color? tint=null)
+        {
+            if(_icon==null)return;if(tint.HasValue)_tint=tint.Value;
+            bool shown=texture!=null;_icon.enabled=shown;
+            if(shown)_icon.sharedMaterial=UI3D.IconMaterial(texture,_tint);
+            _label.transform.localPosition=shown?new Vector3(0,-_size.y*.5f+_size.y*.13f,-.002f):new Vector3(0,0,-.002f);
+            _label.characterSize=(shown?6f:8f)*.001f*15f/64f;
         }
         public void SetSelected(bool selected){if(_selected==selected)return;_selected=selected;Paint();}
         public void SetHover(bool hovered){_hovered=hovered;Paint();}

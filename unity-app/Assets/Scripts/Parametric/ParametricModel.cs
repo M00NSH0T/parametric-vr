@@ -27,6 +27,8 @@ namespace ParametricVR.Parametric
         public bool IsLocked;
         public string Provenance = "";
         public string HardwareId = "";
+        /// <summary>Parts-library family this part was built from ("" for other parts).</summary>
+        public string LibraryKind = "";
         public string ComponentRole = "part";
         public Vector3 JointAxis = Vector3.up;
         public Vector3 JointPivot;
@@ -36,6 +38,10 @@ namespace ParametricVR.Parametric
         public string CollisionShape="auto";
         /// <summary>Library motor/servo output data (assumed ratings; 0 = unknown).</summary>
         public float RatedRpm,RatedTorqueNm,ShaftDiameterMm;public string OutputType;
+        /// <summary>Servo no-load speed rating (s per 60 deg); 0 = unknown.</summary>
+        public float SecondsPer60Deg;
+        /// <summary>Camera horizontal field of view (deg) for library cameras; 0 = unknown.</summary>
+        public float CameraFovDeg;
         public bool ScaleCalibrated;
         bool _regenRequested;
 
@@ -270,13 +276,15 @@ namespace ParametricVR.Parametric
             model.IsRemote = !string.IsNullOrEmpty(snapshot.remote); model.IsLocked = snapshot.locked;
             model.Provenance = snapshot.provenance;
             model.HardwareId = snapshot.hardware;
+            model.LibraryKind = snapshot.kind ?? "";
+            Interaction.Appearance.Load(model, snapshot.paint);
             model.ComponentRole=string.IsNullOrEmpty(snapshot.role)?"part":snapshot.role;
             model.JointAxis=snapshot.axis.sqrMagnitude>.001f?snapshot.axis:Vector3.up;
             model.JointPivot=snapshot.pivot;
             model.GroupId=snapshot.group;
             model.DensityKgM3=snapshot.density>0?snapshot.density:1250;model.ScaleCalibrated=snapshot.calibrated;
             model.CollisionShape=string.IsNullOrEmpty(snapshot.collision)?"auto":snapshot.collision;
-            model.OutputType=snapshot.outputType;model.ShaftDiameterMm=snapshot.shaftMm;model.RatedRpm=snapshot.ratedRpm;model.RatedTorqueNm=snapshot.ratedTorque;
+            model.OutputType=snapshot.outputType;model.ShaftDiameterMm=snapshot.shaftMm;model.RatedRpm=snapshot.ratedRpm;model.RatedTorqueNm=snapshot.ratedTorque;model.SecondsPer60Deg=snapshot.secondsPer60;model.CameraFovDeg=snapshot.cameraFov;
             model.Params = JsonUtility.FromJson<ParameterSet>(snapshot.parameters) ?? new ParameterSet();
             model._localGenerator = string.IsNullOrEmpty(snapshot.template) ? null : LocalTemplates.Create(snapshot.template);
             if (model._localGenerator != null) model.TemplateId = model._localGenerator.TemplateId;

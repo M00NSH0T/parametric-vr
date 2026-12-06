@@ -9,6 +9,7 @@ from starlette.responses import JSONResponse
 from . import runtime_control
 from .cad_operations import OperationRequest, CurveRequest
 from .features import FeatureModelRequest
+from .components import Kind as ComponentKind  # one list of component kinds for REST and MCP
 
 mcp=FastMCP('Parametric VR Workshop',instructions='Exact CAD and robotics workbench. Backend tools return persisted model IDs. Import those into a connected Unity runtime. Runtime commands are asynchronous: poll workshop_result and inspect state before claiming success. Meshy reconstruction can spend credits; use saved jobs when possible.',stateless_http=True,json_response=True,streamable_http_path='/')
 Vector3=Annotated[list[float],Field(min_length=3,max_length=3)]
@@ -51,7 +52,7 @@ async def cad_features(specification:FeatureModelRequest)->dict:
 
 
 @mcp.tool()
-async def cad_component(kind:Literal['wheel','propeller','brushless_motor','lipo_battery','fc_stack','crank_disk','connecting_rod','piston','cylinder_block'],values:dict[str,float]|None=None)->dict:
+async def cad_component(kind:ComponentKind,values:dict[str,float]|None=None)->dict:
     """Create an editable library component (exact CAD, mm) whose bores/pins/shafts are recognised by mates, with a physics density for a typical real mass
     and notes (e.g. estimated propeller thrust). GET /components lists parameters. Import into Unity with workshop_import_model."""
     out=await backend('POST','/components',dict(kind=kind,values=values or {}))
@@ -197,7 +198,9 @@ def workshop_drive(model_id:str,mode:Literal['motor','servo','thrust','linear','
     Revolute: motor (target rpm, effort max torque Nm), servo (target degrees ±90, effort Nm),
     thrust (target throttle % -100..100, sign = spin direction; effort = max thrust N at 100%; lumped rotor, drag torque = 0.01 m x thrust).
     Slider: linear (target position m, effort max force N), pneumatic (target supply gauge pressure kPa; effort = bore diameter m, 0 = from the piston's diameter;
-    double-acting cylinder with ideal valve timing, force = pressure x bore area falling to zero at 2 m/s piston speed)."""
+    double-acting cylinder with ideal valve timing, force = pressure x bore area falling to zero as the piston's 0.1 s mean speed reaches 2 m/s,
+    so a crank air motor's no-load speed is 60 x 2 / (2 x stroke) rpm). A part with several joints (piston: wrist pin + slider) drives the one the mode fits.
+    Brake/dynamometer: a motor drive with target 0 and effort T is a Coulomb brake of T N m."""
     return runtime_control.enqueue('drive',dict(model_id=model_id,mode=mode,target=target,effort=effort),runtime_id)
 
 
@@ -216,6 +219,18 @@ def workshop_vehicle(action:Literal['start','stop','input'],throttle:Annotated[f
     Rotorcraft (thrust drives on a free frame): altitude/attitude-hold flight controller; throttle = climb rate, pitch/roll tilt up to 20°, yaw rate.
     input holds the values for hold_s seconds. Returns altitude/tilt/speed and per-drive targets. Run physics (with gravity) first."""
     return runtime_control.enqueue('vehicle',dict(action=action,throttle=throttle,steer=steer,yaw=yaw,pitch=pitch,roll=roll,hold_s=hold_s),runtime_id)
+
+
+@mcp.tool()
+def workshop_camera(action:Literal['start','stop','capture'],model_id:str='',direction:Vector3|None=None,runtime_id:str='')->dict:
+    """First-person camera view from a part (robot camera, FPV while test driving). start: a library camera part (adafruit-5945) looks out of its
+    lens located from the supplier mesh (62° horizontal field of view, assumed); any other part looks along direction (world, Unity axes; default:
+    the way the user faces) from its surface. The view rides with the part and shows live on the robotics panel (320x240, 15 fps).
+    capture: renders now and saves the frame as a PNG in the app's exports folder; returns its path and the camera pose. stop: ends the view."""
+    payload=dict(action=action)
+    if model_id:payload['model_id']=model_id
+    if direction is not None:payload['direction']=list(direction)
+    return runtime_control.enqueue('camera',payload,runtime_id)
 
 
 @mcp.tool()

@@ -20,6 +20,8 @@ namespace ParametricVR.UI
         // Copies of the whole feature around the part's vertical centre axis, and mirroring
         // across its centre planes ("x" = left-right, "y" = front-back, "xy" = four corners).
         public int repeat=1;public string mirror_axes="none";public float[] center_mm=new float[2];
+        // Shell (hollow to a wall, one face open) and arrays of the whole part (row or circle).
+        public float thickness_mm=2,spacing_mm=20,array_angle_deg=360;public string open_face="top",array_mode="linear",axis="x";public int array_count=3;
     }
     [Serializable] public class CadCurveRequest
     {public string kind="helix";public float radius_mm=10,pitch_mm=5,turns=3,wire_diameter_mm=2,diameter_mm=8,length_mm=12;public bool left_hand;}
@@ -41,7 +43,7 @@ namespace ParametricVR.UI
             _content=new GameObject("CAD feature tools");_content.transform.SetParent(transform,false);PanelDock.Register(_content);PanelDragHandle.Create(_content.transform,.29f);
             UI3D.Quad(_content.transform,Vector3.zero,new Vector2(.60f,.57f),UI3D.PanelColor);
             UI3D.Label(_content.transform,new Vector3(-.27f,.245f,-.003f),"CAD features",13);
-            var pages=new[]{"Holes","Finish","Symmetry","Curves"};for(int i=0;i<pages.Length;i++){string page=pages[i];_tabs[page]=UI3D.Button(_content.transform,new Vector3(-.225f+i*.15f,.183f,-.006f),new Vector2(.14f,.04f),page=="Holes"?"Holes & pins":page,()=>ShowPage(page));}
+            var pages=new[]{"Holes","Finish","Shape","Symmetry","Curves"};for(int i=0;i<pages.Length;i++){string page=pages[i];_tabs[page]=UI3D.Button(_content.transform,new Vector3(-.236f+i*.118f,.183f,-.006f),new Vector2(.11f,.04f),page=="Holes"?"Holes & pins":page,()=>ShowPage(page));}
             _status=UI3D.Label(_content.transform,new Vector3(-.27f,-.195f,-.003f),"Exact solid operations · source retained on failure",5.5f);
             ShowPage("Holes");_content.SetActive(false);
         }
@@ -114,6 +116,15 @@ namespace ParametricVR.UI
                 Item("Taper walls",()=>Apply("taper"));Item("Angle · "+Settings.angle_deg+"°",()=>Number("Taper angle",Settings.angle_deg,"deg",v=>Settings.angle_deg=v));
                 Item("Thread selected",()=>Apply("thread"));Item("Thread settings",()=>ShowPage("Curves"));
             }
+            else if(tab=="Shape")
+            {
+                Item("Shell (hollow)",()=>Apply("shell"));Item("Wall · "+Mm(Settings.thickness_mm),()=>Number("Wall thickness",Settings.thickness_mm,"mm",v=>Settings.thickness_mm=Mathf.Max(.2f,v)));
+                Item("Open face · "+Settings.open_face,()=>{Settings.open_face=Settings.open_face=="top"?"bottom":Settings.open_face=="bottom"?"none":"top";ShowPage(_tab);});
+                Item("Copies · "+Settings.array_count,()=>Number("Copies including the original",Settings.array_count,"count",v=>Settings.array_count=Mathf.Clamp(Mathf.RoundToInt(v),2,36)));
+                Item("Array in a row",()=>{Settings.array_mode="linear";Apply("array");});Item("Spacing · "+Mm(Settings.spacing_mm)+" · "+(Settings.axis=="x"?"left-right":Settings.axis=="y"?"front-back":"up"),
+                    ()=>Number("Row spacing (centre to centre)",Settings.spacing_mm,"mm",v=>{Settings.spacing_mm=v;Settings.axis=Settings.axis=="x"?"y":Settings.axis=="y"?"z":"x";}));
+                Item("Array in a circle",()=>{Settings.array_mode="circular";Apply("array");});Item("Circle · "+Settings.array_angle_deg+"°",()=>Number("Angle the circle covers (360 = full)",Settings.array_angle_deg,"deg",v=>Settings.array_angle_deg=Mathf.Clamp(v,-360,360)));
+            }
             else if(tab=="Symmetry")
             {
                 Item("Mirror copy",()=>{Settings.linked=false;Apply("mirror");});Item("Linked symmetry",()=>{Settings.linked=true;Apply("mirror");});
@@ -164,8 +175,9 @@ namespace ParametricVR.UI
             bool placed=IsPlaced(operation);
             yield return ServiceClient.Call<ModelResponse>("POST","/cad/models/"+model.RemoteId+"/operations",new {operation=settings.operation,plane=settings.plane,offset_mm=settings.offset_mm,linked=settings.linked,keep_side=settings.keep_side,edges=settings.edges,radius_mm=settings.radius_mm,angle_deg=settings.angle_deg,
                 diameter_mm=placed?settings.hole_diameter_mm:settings.diameter_mm,pitch_mm=settings.pitch_mm,length_mm=placed?settings.slot_length_mm:settings.length_mm,@internal=settings.internalThread,left_hand=settings.left_hand,
-                point_mm=settings.point_mm,normal=settings.normal,depth_mm=settings.depth_mm,width_mm=settings.width_mm,height_mm=settings.height_mm,rounded=settings.rounded,count=settings.count,pattern_radius_mm=settings.pattern_radius_mm,clock_deg=settings.clock_deg,
-                repeat=placed?settings.repeat:1,mirror_axes=placed?settings.mirror_axes:"none",center_mm=settings.center_mm},r=>result=r,e=>LastError=e,180);
+                point_mm=settings.point_mm,normal=settings.normal,depth_mm=settings.depth_mm,width_mm=settings.width_mm,height_mm=settings.height_mm,rounded=settings.rounded,count=operation=="array"?settings.array_count:settings.count,pattern_radius_mm=settings.pattern_radius_mm,clock_deg=settings.clock_deg,
+                repeat=placed?settings.repeat:1,mirror_axes=placed?settings.mirror_axes:"none",center_mm=settings.center_mm,
+                thickness_mm=settings.thickness_mm,open_face=settings.open_face,array_mode=settings.array_mode,axis=settings.axis,spacing_mm=settings.spacing_mm,array_angle_deg=settings.array_angle_deg},r=>result=r,e=>LastError=e,180);
             if(result!=null&&model!=null&&model.Revision==revision)
             {
                 if(operation=="mirror"&&!settings.linked){ParametricModel copy=null;yield return BackendClient.Instance.SpawnRemoteModel(result,created=>copy=created);if(copy!=null&&model!=null)copy.transform.SetPositionAndRotation(model.transform.position,model.transform.rotation);}

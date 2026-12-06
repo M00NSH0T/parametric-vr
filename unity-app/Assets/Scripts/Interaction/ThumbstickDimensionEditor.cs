@@ -15,31 +15,29 @@ namespace ParametricVR.Interaction
     public class ThumbstickDimensionEditor : MonoBehaviour
     {
         public static bool Adjusting{get;private set;}
-        bool _needsNeutral,_horizontalHeld,_gesture;float _nextStep;string _gestureParameter;ParametricModel _gestureModel;
+        bool _needsNeutral,_gesture;float _nextStep;string _gestureParameter;ParametricModel _gestureModel;
         void EndGesture(){Adjusting=false;_gesture=false;_gestureModel=null;_gestureParameter=null;}
+        /// <summary>
+        /// Fine tuning only (owner direction, 2026-12-06): the right stick nudges, in fine steps, the
+        /// dimension the ray points at (a grip or its value label). Grabbing grips does the coarse
+        /// work; a held grip's own stick is handled by <see cref="DirectDimensionHandle"/>.
+        /// </summary>
         void Update()
         {
             if(!RigRefs.IsXR)return;
-            var left=OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick,OVRInput.Controller.LTouch);
             var right=OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick,OVRInput.Controller.RTouch);
             bool busy=ControllerToolbelt.QuickOpen||DimensionNumpad.IsOpen||SpatialKeyboard.IsOpen||AssemblySystem.IsSimulating||DirectDimensionHandle.Dragging||PointerManager.NearDragging||
-                OVRInput.Get(OVRInput.Button.PrimaryThumbstick,OVRInput.Controller.RTouch)||OVRInput.Get(OVRInput.Button.PrimaryThumbstick,OVRInput.Controller.LTouch)||
-                OVRInput.Get(OVRInput.Button.PrimaryHandTrigger,OVRInput.Controller.LTouch)||OVRInput.Get(OVRInput.Button.PrimaryHandTrigger,OVRInput.Controller.RTouch)||OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger,OVRInput.Controller.RTouch)||
-                OVRInput.Get(OVRInput.Button.One,OVRInput.Controller.LTouch)||OVRInput.Get(OVRInput.Button.Two,OVRInput.Controller.LTouch);
+                OVRInput.Get(OVRInput.Button.PrimaryThumbstick,OVRInput.Controller.RTouch)||OVRInput.Get(OVRInput.Button.PrimaryHandTrigger,OVRInput.Controller.RTouch)||OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger,OVRInput.Controller.RTouch);
             if(busy){_needsNeutral=true;EndGesture();return;}
-            if(_needsNeutral){if(left.magnitude<.25f&&right.magnitude<.25f)_needsNeutral=false;return;}
-            var model=ParametricModel.Selected;if(model==null||model.IsLocked||model.Params.parameters.Count==0){EndGesture();return;}
-            if(DimensionInput.FocusedModel!=model||model.Params.Get(DimensionInput.FocusedParameter??"")==null)DimensionInput.Focus(model,model.Params.parameters[0].name);
-            bool coarse=right.magnitude<.45f;var axis=coarse?left:right;
-            if(axis.magnitude<.45f){EndGesture();_horizontalHeld=false;return;}
-            if(Mathf.Abs(axis.x)>Mathf.Abs(axis.y))
-            {if(!_horizontalHeld&&Mathf.Abs(axis.x)>.65f){Cycle(model,axis.x>0?1:-1);_horizontalHeld=true;}EndGesture();return;}
-            _horizontalHeld=false;
-            if(Mathf.Abs(axis.y)<.55f||Time.unscaledTime<_nextStep)return;
-            bool record=!_gesture||_gestureModel!=model||_gestureParameter!=DimensionInput.FocusedParameter;
-            if(Nudge(model,DimensionInput.FocusedParameter,axis.y>0?1:-1,coarse,record))
-            {Adjusting=true;_gesture=true;_gestureModel=model;_gestureParameter=DimensionInput.FocusedParameter;}
-            _nextStep=Time.unscaledTime+(Mathf.Abs(axis.y)>.9f?.12f:.25f);
+            if(_needsNeutral){if(right.magnitude<.25f)_needsNeutral=false;return;}
+            var target=PointerManager.HoverDimension;var model=target!=null?target.Model:null;
+            if(model==null||model.IsLocked||model.Params.Get(target.Parameter??"")==null){EndGesture();return;}
+            if(Mathf.Abs(right.y)<.55f||Mathf.Abs(right.x)>Mathf.Abs(right.y)){EndGesture();_nextStep=0;return;}
+            if(Time.unscaledTime<_nextStep)return;
+            bool record=!_gesture||_gestureModel!=model||_gestureParameter!=target.Parameter;
+            if(Nudge(model,target.Parameter,right.y>0?1:-1,false,record))
+            {Adjusting=true;_gesture=true;_gestureModel=model;_gestureParameter=target.Parameter;}
+            _nextStep=Time.unscaledTime+(_nextStep==0?.35f:Mathf.Abs(right.y)>.9f?.08f:.18f);
         }
         void OnDisable(){EndGesture();}
         public static void Cycle(ParametricModel model,int direction)

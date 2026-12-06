@@ -87,6 +87,7 @@ namespace ParametricVR.EditorTools
             var app=new GameObject("App").AddComponent<AppBootstrap>();
             app.StartCoroutine(Guard(Suite()));
         }
+        static Bounds ShrinkBounds(Bounds b,float by){b.Expand(-2*by);return b;}
         static IEnumerator Guard(IEnumerator suite)
         {
             while(true)
@@ -112,9 +113,12 @@ namespace ParametricVR.EditorTools
                 box.transform.rotation=Quaternion.Euler(23,51,17);
                 var parameter=box.Params.Get("width");double before=parameter.value;
                 var control=new GameObject("Test grip").AddComponent<DirectDimensionHandle>();
-                control.Init(box,parameter,Vector3.right);control.OnDragStart(box.transform.position);
-                control.ApplyWorldDisplacement(box.transform.TransformVector(Vector3.right*.01f));control.OnDragEnd();
+                float half=(float)(before*.0005);var leftFace=box.transform.TransformPoint(Vector3.left*half);
+                control.Init(box,parameter,Vector3.right,-half,half,true,true,false,false);
+                control.DragTo(box.transform.TransformPoint(Vector3.right*half),box.transform.TransformPoint(Vector3.right*(half+.01f)));
                 Require(Math.Abs(parameter.value-before-10)<.001,"Oblique push/pull must edit millimeters in the model frame");
+                Require(Vector3.Distance(box.transform.TransformPoint(Vector3.left*(float)(parameter.value*.0005)),leftFace)<1e-5f,"Pulling one end grip must leave the opposite face in place");
+                UnityEngine.Object.DestroyImmediate(control.gameObject);
                 var face=box.gameObject.AddComponent<FacePushPull>();
                 float previousWidth=box.GeometryMesh().bounds.size.x;
                 Require(face.Begin(box.transform.position,box.transform.right),"Planar surface should resolve width");
@@ -153,7 +157,7 @@ namespace ParametricVR.EditorTools
                 tube.transform.rotation=Quaternion.Euler(44,19,38);
                 AssemblySystem.BeginMate();AssemblySystem.Pick(pin,pin.transform.position,pin.transform.right);
                 AssemblySystem.Pick(tube,tube.transform.position,tube.transform.right);
-                Require(AssemblySystem.Capture().Length==1&&AssemblySystem.Capture()[0].kind=="cylindrical","Pin/bore geometry must infer a cylindrical mate");
+                Require(AssemblySystem.Capture().Length==1&&(AssemblySystem.Capture()[0].kind=="revolute"||AssemblySystem.Capture()[0].kind=="slider"),"Pin/bore geometry must infer a turning or sliding mate (got "+(AssemblySystem.Capture().Length>0?AssemblySystem.Capture()[0].kind:"none")+")");
                 Require(Vector3.Cross(pin.transform.up,tube.transform.up).magnitude<.001f,"Mate axes did not align in an oblique assembly");
                 var snapshot=WorkspaceState.Capture();
                 Require(snapshot.models.Length==3,"Workspace snapshot omitted a part");
@@ -233,6 +237,142 @@ namespace ParametricVR.EditorTools
                 var robotSnapshot=WorkspaceState.Capture();var encoded=JsonUtility.ToJson(robotSnapshot);
                 var decoded=JsonUtility.FromJson<WorkspaceSnapshot>(encoded);
                 Require(decoded.mates.Any(m=>m.drive=="servo")&&decoded.mates.Any(m=>m.drive=="linear")&&decoded.gears.Length>0,"Workspace omitted robotic drive/transmission state");
+                // ---- Inspect tools (no backend): measure with face gap and corner snap, clash check, exploded view.
+                {
+                    float viewScale=WorkspaceState.ViewScale;
+                    var near=ParametricModel.CreateLocal("box",new Vector3(3.2f,1,.7f));var far=ParametricModel.CreateLocal("box",new Vector3(3.4f,1,.7f));Physics.SyncTransforms();
+                    var nb=near.GetWorldBounds();var fb=far.GetWorldBounds();
+                    MeasureTool.Begin();
+                    MeasureTool.TryPick(near,new Vector3(nb.max.x,nb.center.y,nb.center.z),Vector3.right);MeasureTool.TryPick(far,new Vector3(fb.min.x,fb.center.y,fb.center.z),Vector3.left);
+                    float gap=(fb.min.x-nb.max.x)/viewScale*1000;
+                    Require(MeasureTool.Last!=null&&Mathf.Abs(MeasureTool.Last.DistanceMm-gap)<.05f&&MeasureTool.Last.Describe().Contains("apart"),"Measure between parallel faces is wrong");
+                    float off=.002f*viewScale;
+                    MeasureTool.TryPick(near,new Vector3(nb.max.x,nb.max.y-off,nb.max.z-off),Vector3.right);MeasureTool.TryPick(near,new Vector3(nb.max.x,nb.min.y+off,nb.max.z-off),Vector3.right);
+                    Require(MeasureTool.RulerCount==2&&Mathf.Abs(MeasureTool.Last.DistanceMm-nb.size.y/viewScale*1000)<.05f,"Measure did not snap to the box corners (got "+MeasureTool.Last.DistanceMm+" mm)");
+                    MeasureTool.Clear();MeasureTool.Cancel();Require(MeasureTool.RulerCount==0,"Rulers did not clear");
+                    var pair=new[]{near,far};
+                    far.transform.position+=Vector3.right*(nb.max.x-fb.min.x);Physics.SyncTransforms();
+                    yield return ClashCheck.Check(pair);Require(ClashCheck.Last.Count==0,"Flush contact was reported as a clash");
+                    far.transform.position-=Vector3.right*.01f*viewScale;Physics.SyncTransforms();
+                    yield return ClashCheck.Check(pair);
+                    Require(ClashCheck.Last.Count==1&&!ClashCheck.Last[0].expected&&ClashCheck.Last[0].depthMm>1,"A 10 mm overlap was not reported as a clash");
+                    far.transform.position+=Vector3.right*.05f*viewScale;Physics.SyncTransforms();
+                    var homeNear=near.transform.position;var homeFar=far.transform.position;
+                    ExplodeView.Explode();Require(ExplodeView.Exploded,"Exploded view did not start");
+                    yield return new WaitForSecondsRealtime(.7f);
+                    Require(Vector3.Distance(near.transform.position,far.transform.position)>Vector3.Distance(homeNear,homeFar)+.01f,"Exploded view did not move parts apart");
+                    ExplodeView.Collapse();yield return new WaitForSecondsRealtime(.7f);
+                    Require(!ExplodeView.Exploded&&Vector3.Distance(near.transform.position,homeNear)<1e-4f&&Vector3.Distance(far.transform.position,homeFar)<1e-4f,"Collapsing the exploded view did not restore positions");
+                    // Two-hand explode (V14): the gesture's amount moves parts in proportion, is kept when let go wide, and snaps shut when let go nearly closed.
+                    Require(ExplodeView.BeginGesture()&&ExplodeView.Exploded&&Vector3.Distance(near.transform.position,homeNear)<1e-4f,"The explode gesture moved parts before the hands spread");
+                    ExplodeView.SetAmount(1);var fullSpread=Vector3.Distance(near.transform.position,far.transform.position);ExplodeView.SetAmount(.5f);
+                    float halfSpread=Vector3.Distance(near.transform.position,far.transform.position),homeSpread=Vector3.Distance(homeNear,homeFar);
+                    Require(Mathf.Abs(halfSpread-(homeSpread+fullSpread)*.5f)<.002f*viewScale&&fullSpread>homeSpread+.01f,"Explode gesture spread was not proportional to the hands");
+                    ExplodeView.EndGesture();Require(ExplodeView.Exploded&&Mathf.Abs(ExplodeView.Amount-.5f)<1e-4f,"Letting go of a wide explode gesture did not keep it");
+                    Require(ExplodeView.BeginGesture()&&Mathf.Abs(ExplodeView.Amount-.5f)<1e-4f,"A second explode gesture did not continue from the current spread");
+                    ExplodeView.SetAmount(.05f);ExplodeView.EndGesture();
+                    Require(!ExplodeView.Exploded&&Vector3.Distance(near.transform.position,homeNear)<1e-4f&&Vector3.Distance(far.transform.position,homeFar)<1e-4f,"Letting go of a nearly closed explode gesture did not snap it shut");
+                    // Arithmetic and relative entry, ruler that drives geometry, material saved with the workspace, select similar.
+                    var widthDef=near.Params.Get("width");
+                    Require(DimensionInput.Arithmetic("+5 mm",widthDef,out var sum,out _)&&sum=="65 mm","Relative entry +5 mm gave "+sum);
+                    Require(DimensionInput.Arithmetic("(20+5)*2",widthDef,out var product,out _)&&product=="50","Arithmetic (20+5)*2 gave "+product);
+                    Require(DimensionInput.Arithmetic("3 1/2 in",widthDef,out var mixed,out _)&&mixed=="3 1/2 in","Mixed fractions must pass through unchanged");
+                    Require(!DimensionInput.Arithmetic("4/0+",widthDef,out _,out _),"A broken expression was accepted");
+                    nb=near.GetWorldBounds();fb=far.GetWorldBounds();
+                    MeasureTool.Begin();MeasureTool.TryPick(near,new Vector3(nb.max.x,nb.center.y,nb.center.z),Vector3.right);MeasureTool.TryPick(far,new Vector3(fb.min.x,fb.center.y,fb.center.z),Vector3.left);
+                    Require(MeasureTool.Last.SetDistance(25)&&Mathf.Abs(MeasureTool.Last.DistanceMm-25)<.01f,"Typing a ruler distance did not move the part to it");
+                    Require(Mathf.Abs((far.GetWorldBounds().min.x-near.GetWorldBounds().max.x)/viewScale*1000-25)<.05f,"Ruler-driven move left the faces at the wrong gap");
+                    MeasureTool.Clear();MeasureTool.Cancel();
+                    var steel=Appearance.Materials.First(m=>m.name=="Steel");Appearance.SetMaterial(near,steel);
+                    Require(Mathf.Approximately(near.DensityKgM3,7850),"Material did not set the density");
+                    var paintedSnapshot=JsonUtility.FromJson<WorkspaceSnapshot>(JsonUtility.ToJson(WorkspaceState.Capture()));
+                    Require(paintedSnapshot.models.Any(m=>m.id==near.InstanceId&&m.paint!=null&&m.paint.EndsWith("|Steel")),"Part material was not saved with the workspace");
+                    near.Select();SpatialSelection.SelectSimilar();Require(SpatialSelection.Contains(far),"Select similar missed an identical part");SpatialSelection.Multi=false;
+                    UnityEngine.Object.Destroy(near.GetComponent<PartPaint>());yield return null;
+                    // Gizmo: an arrow taken with grip slides the part along its axis in 1 mm steps.
+                    near.Select();Gizmo.Show();yield return null;
+                    var gizmoBounds=near.GetWorldBounds();var xAxis=Gizmo.Axis(0);var gizmoStart=near.transform.position;
+                    var testHand=new GameObject("Test hand").transform;testHand.position=gizmoBounds.center+xAxis*(Mathf.Max(gizmoBounds.extents.magnitude,.03f)+.055f);
+                    Require(Gizmo.TryGrab(OVRInput.Controller.RTouch,testHand),"Gizmo arrow could not be taken");
+                    testHand.position+=xAxis*.0123f*viewScale;yield return null;yield return null;
+                    Gizmo.Release(OVRInput.Controller.RTouch);Gizmo.Hide();UnityEngine.Object.Destroy(testHand.gameObject);
+                    Require(Vector3.Distance(near.transform.position,gizmoStart+xAxis*.012f*viewScale)<1e-4f,"Gizmo slide did not snap to 12 mm (moved "+(Vector3.Distance(near.transform.position,gizmoStart)/viewScale*1000).ToString("0.###")+" mm)");
+                    var nearMaterial=near.GetComponentInChildren<MeshRenderer>().sharedMaterial;
+                    near.Select();SectionView.On(near.GetWorldBounds().center,Vector3.right);yield return null;
+                    Require(SectionView.Active&&near.GetComponentInChildren<MeshRenderer>().sharedMaterial.shader.name=="ParametricVR/SectionCut","Section view did not put the cut material on the part");
+                    Require(Mathf.Abs(Vector3.Dot((Vector3)SectionView.Plane,Vector3.right)-1)<1e-4f&&Mathf.Abs(SectionView.Plane.w+near.GetWorldBounds().center.x)<1e-4f,"Section plane is not where it was put");
+                    SectionView.Off();Require(!SectionView.Active&&near.GetComponentInChildren<MeshRenderer>().sharedMaterial==nearMaterial,"Closing the section view did not restore the part material");
+                    UnityEngine.Object.Destroy(near.gameObject);UnityEngine.Object.Destroy(far.gameObject);yield return null;
+                    // Magnetic snap: a pin let go 2 mm off and 7° tilted near a matching bore seats coaxially and mates.
+                    var bore=ParametricModel.CreateLocal("tube",new Vector3(4.2f,1,.7f));bore.SetParameter("inner_diameter",6.477);bore.transform.rotation=Quaternion.Euler(0,0,8);
+                    var snapPin=ParametricModel.CreateLocal("cylinder",bore.transform.position);snapPin.SetParameter("diameter",6.35);
+                    snapPin.transform.rotation=bore.transform.rotation*Quaternion.Euler(7,0,0);snapPin.transform.position=bore.transform.position+bore.transform.right*.002f*viewScale+bore.transform.up*.004f*viewScale;
+                    var loosePin=ParametricModel.CreateLocal("cylinder",bore.transform.position+Vector3.forward*.004f*viewScale);loosePin.SetParameter("diameter",5);Physics.SyncTransforms();
+                    Require(!AssemblySystem.TrySnap(loosePin),"A 5 mm pin snapped into a 6.5 mm bore");
+                    UnityEngine.Object.Destroy(loosePin.gameObject);yield return null;Physics.SyncTransforms();
+                    int matesBefore=AssemblySystem.Capture().Length;
+                    Require(AssemblySystem.TrySnap(snapPin),"Pin near a matching bore did not snap");
+                    Require(AssemblySystem.Capture().Length==matesBefore+1&&AssemblySystem.Capture().Any(m=>m.a==snapPin.InstanceId&&m.b==bore.InstanceId),"Snap did not add the pin-in-bore mate");
+                    Require(Vector3.Cross(snapPin.transform.up,bore.transform.up).magnitude<.001f,"Snapped pin is not parallel to the bore");
+                    Require(Vector3.ProjectOnPlane(snapPin.GetWorldBounds().center-bore.GetWorldBounds().center,bore.transform.up).magnitude<1e-4f*viewScale,"Snapped pin is not on the bore axis");
+                    AssemblySystem.Invalidate(snapPin);UnityEngine.Object.Destroy(snapPin.gameObject);UnityEngine.Object.Destroy(bore.gameObject);yield return null;
+                    // Live clearance and flush snap: a box 2 mm above another reads 2 mm; tilted 3°, letting go squares it and closes the gap.
+                    var floorBox=ParametricModel.CreateLocal("box",new Vector3(4.6f,1,.7f));var floorBounds=floorBox.GetWorldBounds();
+                    var topBox=ParametricModel.CreateLocal("box",floorBox.transform.position+Vector3.up*(floorBounds.size.y+.002f*viewScale));Physics.SyncTransforms();
+                    Require(Clearance.Nearest(new[]{topBox},Clearance.ShowMm,out var liveGap)&&Mathf.Abs(liveGap.mm-2)<.05f&&liveGap.other==floorBox,"Live clearance did not read the 2 mm gap ("+liveGap.mm.ToString("0.###")+" mm)");
+                    topBox.transform.rotation=Quaternion.Euler(0,0,3);Physics.SyncTransforms();
+                    Require(Clearance.TryFlush(topBox),"A box let go 2 mm above another at 3° did not snap flush");
+                    Physics.SyncTransforms();
+                    Require(Vector3.Cross(topBox.transform.up,floorBox.transform.up).magnitude<1e-3f,"Flush snap did not square the faces");
+                    Require(Clearance.Nearest(new[]{topBox},Clearance.ShowMm,out var flushGap)&&flushGap.mm<.05f,"Flush snap left a gap of "+flushGap.mm.ToString("0.###")+" mm");
+                    UnityEngine.Object.Destroy(topBox.gameObject);UnityEngine.Object.Destroy(floorBox.gameObject);yield return null;
+                    // Variables: "wall = 12 mm" makes a variable and links the dimension; wall*2 links another; a dimension can use the part's own dimensions; changing wall updates both; a typed number unlinks.
+                    Variables.Restore(null,null);
+                    var varBox=ParametricModel.CreateLocal("box",new Vector3(5f,1,.7f));var varBox2=ParametricModel.CreateLocal("box",new Vector3(5.2f,1,.7f));
+                    Require(DimensionInput.TryApply(varBox,"width","wall = 12 mm",out string varMessage)&&Math.Abs(varBox.Params.Get("width").value-12)<1e-6&&Variables.Get("wall")!=null,"Defining a variable failed: "+varMessage);
+                    Require(DimensionInput.TryApply(varBox2,"height","wall*2 mm",out varMessage)&&Math.Abs(varBox2.Params.Get("height").value-24)<1e-6,"wall*2 did not work out: "+varMessage);
+                    Require(DimensionInput.TryApply(varBox2,"depth","height/2+1 mm",out varMessage)&&Math.Abs(varBox2.Params.Get("depth").value-13)<1e-6,"Using another dimension of the part failed: "+varMessage);
+                    Require(!DimensionInput.TryApply(varBox2,"depth","nothing*2",out varMessage)&&varMessage.Contains("nothing"),"An unknown name was not refused");
+                    Variables.Set("wall",15,"mm",out _);
+                    Require(Math.Abs(varBox.Params.Get("width").value-15)<1e-6&&Math.Abs(varBox2.Params.Get("height").value-30)<1e-6,"Changing a variable did not update its linked dimensions");
+                    DimensionInput.TryApply(varBox,"width","20 mm",out varMessage);Variables.Set("wall",16,"mm",out _);
+                    Require(Math.Abs(varBox.Params.Get("width").value-20)<1e-6&&Math.Abs(varBox2.Params.Get("height").value-32)<1e-6,"A typed number did not unlink the dimension");
+                    var varSnapshot=WorkspaceState.Capture();
+                    Require(varSnapshot.variables.Length==1&&varSnapshot.bindings.Length==1&&varSnapshot.bindings[0].expression=="wall*2 mm","Variables were not saved with the workspace");
+                    Variables.Restore(null,null);UnityEngine.Object.Destroy(varBox.gameObject);UnityEngine.Object.Destroy(varBox2.gameObject);yield return null;
+                    // Copy along a path: three copies spaced evenly to the end of a straight path; on a quarter circle the last copy turns 90°; placing them is one undo step.
+                    var pathPart=ParametricModel.CreateLocal("box",new Vector3(5.5f,1,.7f));var pathStart=pathPart.GetWorldBounds().center;
+                    var straight=new System.Collections.Generic.List<Vector3>();for(int k=0;k<=30;k++)straight.Add(pathStart+Vector3.right*.01f*k);
+                    var rowPoses=PathCopy.Poses(pathPart,straight,3,true);
+                    Require(rowPoses.Count==3&&Vector3.Distance(rowPoses[2].position,pathPart.transform.position+Vector3.right*.3f)<1e-4f&&Vector3.Distance(rowPoses[0].position,pathPart.transform.position+Vector3.right*.1f)<1e-4f&&Quaternion.Angle(rowPoses[1].rotation,pathPart.transform.rotation)<.1f,"Path copy did not space copies evenly along a straight path");
+                    var arc=new System.Collections.Generic.List<Vector3>();for(int k=0;k<=90;k++){float t=k*Mathf.Deg2Rad;arc.Add(pathStart+new Vector3(Mathf.Sin(t),0,1-Mathf.Cos(t))*.2f);}
+                    var arcPoses=PathCopy.Poses(pathPart,arc,2,true);
+                    Require(Mathf.Abs(Quaternion.Angle(arcPoses[1].rotation,pathPart.transform.rotation)-90)<3,"Copies did not turn with the path ("+Quaternion.Angle(arcPoses[1].rotation,pathPart.transform.rotation).ToString("0.#")+"°)");
+                    // (No Undo here: a restore rebuilds every part and would break references later checks hold.)
+                    var partsBefore=new System.Collections.Generic.HashSet<ParametricModel>(UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None));int changesBefore=WorkspaceHistory.Changes;
+                    yield return WorkbenchPanel.CopyTo(pathPart,rowPoses);
+                    var pathCopies=UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).Where(m=>!partsBefore.Contains(m)).ToArray();
+                    Require(pathCopies.Length==3&&pathCopies.All(c=>rowPoses.Any(q=>Vector3.Distance(q.position,c.transform.position)<1e-4f)),"Path copy did not place three copies at the path poses");
+                    Require(WorkspaceHistory.Changes==changesBefore+1,"Placing path copies took "+(WorkspaceHistory.Changes-changesBefore)+" undo steps, not one");
+                    foreach(var copy in pathCopies)UnityEngine.Object.Destroy(copy.gameObject);UnityEngine.Object.Destroy(pathPart.gameObject);yield return null;
+                    // Up To (survey S7): sketching on a box's top face, its bottom face is "through" at -30 mm and a box standing 20 mm above is "up to" at +20 mm.
+                    var upBox=ParametricModel.CreateLocal("box",new Vector3(6.5f,1,.7f));var upBlock=ParametricModel.CreateLocal("box",new Vector3(6.5f,1,.7f));yield return null;
+                    float upScale=WorkspaceState.ViewScale;
+                    upBlock.transform.SetPositionAndRotation(upBox.transform.position+upBox.transform.up*(.05f*upScale),upBox.transform.rotation);Physics.SyncTransforms();
+                    var upFrame=new GameObject("Up-to test frame").transform;upFrame.SetParent(WorkspaceState.Models,false);
+                    upFrame.SetPositionAndRotation(upBox.transform.position+upBox.transform.up*(.03f*upScale),upBox.transform.rotation);
+                    var upCircle=new System.Collections.Generic.List<Vector2>();for(int k=0;k<16;k++){float t=k*Mathf.PI/8;upCircle.Add(new Vector2(Mathf.Cos(t),Mathf.Sin(t))*5);}
+                    var upTo=SketchTool.UpToDepths(upFrame,upBox,upCircle,Vector2.zero);string upList=string.Join(", ",upTo.Select(u=>u.mm.ToString("0.##")+" "+u.label));
+                    Require(upTo.Any(u=>u.label=="through"&&Mathf.Abs(u.mm+30)<.05f)&&upTo.Any(u=>u.label=="up to "+upBlock.DisplayName&&Mathf.Abs(u.mm-20)<.05f)&&upTo.All(u=>Mathf.Abs(u.mm)>=.05f),"Up To depths wrong: "+upList);
+                    UnityEngine.Object.Destroy(upFrame.gameObject);UnityEngine.Object.Destroy(upBox.gameObject);UnityEngine.Object.Destroy(upBlock.gameObject);yield return null;
+                    // Wrist quick menu (V01): opens with the left controller rolled palm-up (90°) or turned over in front of the head; not upright,
+                    // palm-down or out of reach; 50° opens nothing but keeps an open ring open; 30° closes it.
+                    var wristHead=new Vector3(0,1.6f,0);var wristHand=new Vector3(0,1.25f,.35f);
+                    bool Wrist(float roll,bool open,Vector3 at)=>WristMenu.PalmUp(at,Quaternion.AngleAxis(roll,Vector3.forward),wristHead,Quaternion.identity,open);
+                    Require(!Wrist(0,false,wristHand)&&Wrist(90,false,wristHand)&&Wrist(180,false,wristHand)&&!Wrist(-90,false,wristHand)&&!Wrist(90,false,wristHand+Vector3.forward)
+                        &&!Wrist(50,false,wristHand)&&Wrist(50,true,wristHand)&&!Wrist(30,true,wristHand),"Wrist menu palm-up test is wrong");
+                    Debug.Log("INSPECT_TOOLS_PASSED: wrist menu pose, up-to and through-all depths, two-hand explode amount, copy along a path, variables and linked dimensions, live clearance, flush snap, magnetic pin-in-bore snap, face-gap and corner-snapped rulers, flush contact vs 10 mm clash, explode and collapse, arithmetic entry, ruler-driven move, saved material, select similar, gizmo 1 mm slide, section material and plane");
+                }
                 string backend=Environment.GetEnvironmentVariable("PARAMETRICVR_TEST_BACKEND");
                 if(!string.IsNullOrEmpty(backend))
                 {
@@ -255,6 +395,73 @@ namespace ParametricVR.EditorTools
                     Require(plate.GeometryMesh().triangles.Length==renderedTriangles,"Multi-primitive CAD import lost faces in its manufacturing/physics mesh");
                     var hardwareSnapshot=JsonUtility.FromJson<WorkspaceSnapshot>(JsonUtility.ToJson(WorkspaceState.Capture()));
                     Require(hardwareSnapshot.models.Any(m=>m.hardware==hardwareId),"Workspace serialization lost hardware identity");
+                    PanelDock.CloseAll();
+                    // ---- Parts library: picture menus, part icons, gear meshing, fasten, solid held parts.
+                    PartsLibraryPanel.Instance.Show("sections");
+                    var listingField=typeof(PartsLibraryPanel).GetField("_listing",libraryFields);
+                    for(int i=0;i<600&&listingField.GetValue(PartsLibraryPanel.Instance)==null;i++)yield return new WaitForSeconds(.1f);
+                    var listing=(Newtonsoft.Json.Linq.JObject)listingField.GetValue(PartsLibraryPanel.Instance);
+                    Require(listing!=null&&((Newtonsoft.Json.Linq.JArray)listing["components"]).Count>=200&&((Newtonsoft.Json.Linq.JObject)listing["sections"]).Count>=5,"Parts library listing is missing or too small");
+                    Texture2D gearIcon=null;LibraryIcons.Get("gear_spur",t=>gearIcon=t);
+                    for(int i=0;i<600&&gearIcon==null;i++)yield return new WaitForSeconds(.1f);
+                    Require(gearIcon!=null&&gearIcon.width==128,"Library part icon did not load");
+                    ParametricModel NewPart(System.Collections.Generic.HashSet<ParametricModel> before)=>UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).FirstOrDefault(m=>!before.Contains(m));
+                    System.Collections.Generic.HashSet<ParametricModel> Parts()=>new System.Collections.Generic.HashSet<ParametricModel>(UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None));
+                    var beforeGears=Parts();
+                    yield return PartsLibraryPanel.AddValues("gear_spur",new System.Collections.Generic.Dictionary<string,float>{{"module",1},{"teeth",20}});
+                    var gearA=NewPart(beforeGears);beforeGears=Parts();
+                    yield return PartsLibraryPanel.AddValues("gear_spur",new System.Collections.Generic.Dictionary<string,float>{{"module",1},{"teeth",40}});
+                    var gearB=NewPart(beforeGears);
+                    Require(gearA!=null&&gearB!=null&&GearMesh.IsGear(gearA)&&GearMesh.IsGear(gearB),"Library gears did not spawn as gears");
+                    gearA.transform.position=new Vector3(1.2f,1,.7f);gearB.transform.position=new Vector3(1.4f,1.1f,.8f);
+                    ParametricModel.ClearSelection();GearMesh.Begin();GearMesh.TryPick(gearA);GearMesh.TryPick(gearB);
+                    for(int i=0;i<600&&!RobotDrives.GearLinks.Any(g=>g.a==gearA.InstanceId&&g.b==gearB.InstanceId);i++)yield return new WaitForSeconds(.1f);
+                    var gearLink=RobotDrives.GearLinks.FirstOrDefault(g=>g.a==gearA.InstanceId&&g.b==gearB.InstanceId);
+                    Require(gearLink!=null&&Mathf.Abs(Mathf.Abs(gearLink.ratio)-2)<.01f,"Meshing a 20 T and a 40 T gear did not give a 2:1 link");
+                    float centreMm=Vector3.ProjectOnPlane(gearB.transform.position-gearA.transform.position,gearA.transform.up).magnitude/WorkspaceState.ViewScale*1000;
+                    Require(Mathf.Abs(centreMm-30)<.2f,"Meshed gears sit at "+centreMm.ToString("0.00")+" mm, not the 30 mm centre distance");
+                    Require(Vector3.Angle(gearA.transform.up,gearB.transform.up)<.5f,"Meshed gear axes are not parallel");
+                    Require(GearMesh.Describe(gearA).Contains("rpm"),"Gear train readout is empty");
+                    // Fasten: an M3 × 40 cap screw through a 30 mm plate into a 30 mm block.
+                    var lower=ParametricModel.CreateLocal("box",new Vector3(1.8f,1,.7f));Physics.SyncTransforms();
+                    var lowerBounds=lower.GetWorldBounds();
+                    var upper=ParametricModel.CreateLocal("box",lower.transform.position+Vector3.up*lowerBounds.size.y);Physics.SyncTransforms();
+                    var beforeScrew=Parts();
+                    yield return PartsLibraryPanel.AddValues("std_socket_head_cap_screw",new System.Collections.Generic.Dictionary<string,float>{{"thread_diameter",3},{"height",40}});
+                    var screw=NewPart(beforeScrew);
+                    Require(screw!=null&&FastenTool.IsScrew(screw),"Library cap screw is not recognised as a screw");
+                    screw.transform.position=new Vector3(2.1f,1.2f,.7f);screw.Select();Physics.SyncTransforms();
+                    string upperId=upper.InstanceId,lowerId=lower.InstanceId;
+                    var upperBounds=upper.GetWorldBounds();
+                    FastenTool.Begin();Require(FastenTool.Picking,"Fasten tool did not take the selected screw");
+                    FastenTool.TryPlace(upper,new Vector3(upperBounds.center.x,upperBounds.max.y,upperBounds.center.z),Vector3.up);
+                    for(int i=0;i<10&&!FastenTool.Busy;i++)yield return null;
+                    for(int i=0;i<1800&&FastenTool.Busy;i++)yield return new WaitForSeconds(.1f);
+                    ParametricModel Find(string id)=>UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).FirstOrDefault(m=>m.InstanceId==id);
+                    double HoleValue(ParametricModel m,string field)=>m.Params.parameters.Where(q=>q.name.StartsWith("op")&&q.name.EndsWith("_hole_"+field)).Select(q=>q.value).DefaultIfEmpty(-1).Last();
+                    upper=Find(upperId);lower=Find(lowerId);
+                    Require(upper!=null&&upper.IsRemote&&Mathf.Abs((float)HoleValue(upper,"diameter")-3.4f)<.05f&&HoleValue(upper,"depth")<=.01,"Fasten did not drill a 3.4 mm clearance hole through the plate");
+                    Require(lower!=null&&lower.IsRemote&&Mathf.Abs((float)HoleValue(lower,"diameter")-2.5f)<.05f&&Mathf.Abs((float)HoleValue(lower,"depth")-11)<.6f,"Fasten did not tap a 2.5 mm × 11 mm hole in the block (got "+HoleValue(lower,"diameter")+" × "+HoleValue(lower,"depth")+")");
+                    Require(!string.IsNullOrEmpty(screw.GroupId)&&upper.GroupId==screw.GroupId&&lower.GroupId==screw.GroupId,"Fastened parts were not grouped");
+                    Require(AssemblySystem.Links.Count(m=>m.kind=="fixed"&&m.a==screw.InstanceId&&(m.b==upperId||m.b==lowerId))==2,"Fasten did not fix the screw to both parts");
+                    Require(Vector3.Angle(screw.transform.up,Vector3.up)<1,"Fastened screw is not on the hole axis");
+                    Require(PartsLibraryPanel.Features(upper).Any(f=>f.operation=="hole"&&f.enabled),"Feature history does not list the drilled hole");
+                    upper.Select();PartsLibraryPanel.Instance.Show("history");yield return null;
+                    // Combine: a cylinder cut out of a box becomes a boolean feature of the box and is used up.
+                    var keepBox=ParametricModel.CreateLocal("box",new Vector3(3.6f,1,.7f));
+                    var cutter=ParametricModel.CreateLocal("cylinder",keepBox.transform.position);cutter.SetParameter("diameter",10);cutter.SetParameter("height",100);
+                    Physics.SyncTransforms();string keepId=keepBox.InstanceId;
+                    yield return CombineTool.Run(keepBox,cutter,"cut");
+                    var combined=Find(keepId);
+                    Require(combined!=null&&combined.IsRemote&&combined.Params.parameters.Any(q=>q.name.EndsWith("_combine_mode")&&Math.Abs(q.value-1)<.01)&&(cutter==null||!cutter.gameObject.activeSelf),"Cut did not turn the cylinder into a boolean feature of the box");
+                    // Solid held parts: a held box pushed into another is pushed back out.
+                    var still=ParametricModel.CreateLocal("box",new Vector3(2.6f,1,.7f));
+                    var stillTop=still.GetWorldBounds().max.y;float solidScale=WorkspaceState.ViewScale;
+                    // One frame of hand motion: the held box comes down 3 mm into the other, offset 20 mm sideways.
+                    var held=ParametricModel.CreateLocal("box",still.transform.position+Vector3.right*.02f*solidScale+Vector3.up*(still.GetWorldBounds().size.y-.003f*solidScale));Physics.SyncTransforms();
+                    GrabContact.Enabled=true;GrabContact.Begin(2,new[]{held.transform});
+                    float pushed=GrabContact.Resolve(2);Physics.SyncTransforms();GrabContact.End(2);
+                    Require(pushed>.0025f*solidScale&&held.GetWorldBounds().min.y>stillTop-.0003f*solidScale,"Held part passed into another part (solid grab): pushed "+(pushed/solidScale*1000).ToString("0.##")+" mm, still "+((stillTop-held.GetWorldBounds().min.y)/solidScale*1000).ToString("0.##")+" mm in");
                     PanelDock.CloseAll();
                     string acquisition=Environment.GetEnvironmentVariable("PARAMETRICVR_TEST_ACQUISITION");
                     if(!string.IsNullOrEmpty(acquisition))
@@ -282,6 +489,7 @@ namespace ParametricVR.EditorTools
                         Debug.Log("FABRICATION_STATION_PASSED: resumed real Meshy result, fitted uncalibrated pickup, progress, recovery and completion");
                     }
                     Debug.Log("HARDWARE_LIBRARY_PASSED: catalog, supplier model scale, editable strap mount and persisted identity");
+                    Debug.Log("PARTS_LIBRARY_PASSED: picture listing, part icon, 20/40 T gear mesh at 30 mm with 2:1 train, M3 fasten (3.4 clearance + 2.5 tapped, grouped, fixed), history lists the hole, boolean cut, solid held part");
                     yield return BackendClient.Instance.GenerateFromPrompt("washer");
                     var remote=ParametricModel.Selected;
                     Require(remote!=null&&remote.IsRemote,"Unity-to-backend CAD generation did not produce a model");
@@ -339,7 +547,7 @@ namespace ParametricVR.EditorTools
                     var staticMesh=new Mesh();staticMesh.CombineMeshes(new[]{new CombineInstance{mesh=housingGenerator.Generate(housingParameters),transform=Matrix4x4.identity},
                         new CombineInstance{mesh=shaftGenerator.Generate(shaftParameters),transform=Matrix4x4.Translate(new Vector3(0,-.01f,0))}},true,true);
                     var imported=new GameObject("Flattened static motor mesh").AddComponent<ParametricModel>();imported.transform.SetParent(WorkspaceState.Models,false);imported.transform.position=new Vector3(-.25f,1.1f,.7f);imported.SetImportedMesh(staticMesh);imported.Select();
-                    RoboticsPanel.Instance.Toggle();yield return null;
+                    RoboticsPanel.Instance.Show("Motor import");yield return null;
                     UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Infer motor parts").OnPointerClick(Vector3.zero);
                     var partsField=typeof(RoboticsPanel).GetField("_parts",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
                     for(int i=0;i<200&&partsField.GetValue(RoboticsPanel.Instance)==null;i++)yield return new WaitForSeconds(.1f);
@@ -347,6 +555,7 @@ namespace ParametricVR.EditorTools
                     UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Apply reviewed split").OnPointerClick(Vector3.zero);yield return null;
                     var rotor=ParametricModel.Selected;
                     Require(rotor!=null&&rotor.ComponentRole=="rotor"&&rotor.Params.parameters.Count==0&&AssemblySystem.Driven(rotor)!=null,"Reviewed static motor did not become an articulated rotor");
+                    RoboticsPanel.Instance.ShowPage("Drives");yield return null;
                     UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Rotary motor").OnPointerClick(Vector3.zero);
                     AssemblySystem.StartSimulation();Require(AssemblySystem.IsSimulating,"Static motor physics did not start; inspect the physics status warning");Physics.simulationMode=SimulationMode.Script;
                     for(int i=0;i<200;i++){RobotDrives.StepDrives();Physics.Simulate(Time.fixedDeltaTime);RequireFiniteBodies();}
@@ -355,7 +564,7 @@ namespace ParametricVR.EditorTools
                     Debug.Log("LIVE_BACKEND_INTEGRATION_PASSED: CAD generation/GLB/regeneration, FEA and CFD UI fields, analysis export association/stale-overlay recovery, capped static motor split and actuation");
                     // Native feature palette, not a separate test-only CAD path.
                     var finishPart=ParametricModel.CreateLocal("box",new Vector3(-.4f,1.1f,.7f));
-                    CadToolsPanel.Instance.Toggle();yield return null;
+                    CadToolsPanel.Instance.Show("Finish");yield return null;
                     UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Round edges").OnPointerClick(Vector3.zero);
                     for(int i=0;i<1800&&CadToolsPanel.Instance.Busy;i++)yield return new WaitForSeconds(.1f);
                     Require(CadToolsPanel.Instance.LastSucceeded&&ParametricModel.Selected.IsRemote,"Native rounding palette failed exact-solid conversion/feature application");
@@ -384,7 +593,7 @@ namespace ParametricVR.EditorTools
                     camera.targetTexture=null;RenderTexture.active=previous;UnityEngine.Object.Destroy(texture);UnityEngine.Object.Destroy(image);
                 }
                 var path=Path.GetFullPath(Path.Combine(Application.dataPath,"../../unity-check-results.txt"));
-                File.WriteAllText(path,"PASS: oblique dimension and face push/pull, view-scale invariance, geometric cylindrical mating, snapshot/undo, invalid workspace recovery, reference scale calibration, analysis mesh, physics motor/gear/crank, blocked-output stall, servo and actuator pause/resume, ground-contact wheel traction, motion/reaction CSV, robotic workspace serialization, live CAD/FEA/capped split, analysis UI/JSON export and static motor review/actuation UI (when backend configured)\n");
+                File.WriteAllText(path,"PASS: oblique dimension and face push/pull, view-scale invariance, geometric cylindrical mating, snapshot/undo, invalid workspace recovery, reference scale calibration, analysis mesh, physics motor/gear/crank, blocked-output stall, servo and actuator pause/resume, ground-contact wheel traction, motion/reaction CSV, robotic workspace serialization, live CAD/FEA/capped split, analysis UI/JSON export and static motor review/actuation UI, measure/clash/explode/section tools, parts library icons, gear meshing, fasten tool, part booleans and solid held parts (when backend configured)\n");
                 Debug.Log("PARAMETRIC_VR_INTEGRATION_CHECKS_PASSED");
         }
     }

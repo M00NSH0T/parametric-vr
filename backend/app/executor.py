@@ -29,7 +29,25 @@ ALLOWED_IMPORTS: dict[str, frozenset[str] | None] = {
     "build123d": None,  # any public name
     "math": None,
     "__future__": None,
-    "cad_ops_runtime": frozenset({"apply_operation", "make_thread", "make_curve"}),
+    "cad_ops_runtime": frozenset({"apply_operation", "make_thread", "make_curve", "make_profile", "make_sweep", "make_revolve", "make_loft", "place_shape"}),
+    # Standard-part generators (ISO / ASME tables ship inside the package; model code
+    # passes sizes and lengths only).
+    "bd_warehouse.thread": frozenset({"Thread", "IsoThread", "TrapezoidalThread", "AcmeThread", "MetricTrapezoidalThread"}),
+    "bd_warehouse.gear": frozenset({"SpurGear", "SpurGearPlan", "InvoluteToothProfile"}),
+    "bd_warehouse.fastener": frozenset({
+        "ButtonHeadScrew", "ButtonHeadWithCollarScrew", "ChamferedWasher", "CheeseHeadScrew", "CheeseHeadWasher", "CounterSunkScrew",
+        "DomedCapNut", "HeatSetNut", "HexHeadScrew", "HexHeadWithFlangeScrew", "HexNut", "HexNutWithFlange", "InternalToothLockWasher",
+        "LowProfileScrew", "PanHeadScrew", "PanHeadWithCollarScrew", "PlainWasher", "RaisedCheeseHeadScrew", "RaisedCounterSunkOvalHeadScrew",
+        "SetScrew", "SocketHeadCapScrew", "SquareNut", "UnchamferedHexagonNut"}),
+    "bd_warehouse.bearing": frozenset({
+        "SingleRowAngularContactBallBearing", "SingleRowCappedDeepGrooveBallBearing", "SingleRowCylindricalRollerBearing",
+        "SingleRowDeepGrooveBallBearing", "SingleRowTaperedRollerBearing"}),
+    "bd_warehouse.sprocket": frozenset({"Sprocket"}),
+    "bd_warehouse.flange": frozenset({"BlindFlange", "LappedFlange", "SlipOnFlange", "SocketWeldFlange", "WeldNeckFlange"}),
+    "bd_warehouse.pipe": frozenset({"Pipe"}),
+    "bd_warehouse.open_builds": frozenset({
+        "AluminumSpacer", "CBeamLinearRail", "EccentricSpacer", "FlexibleCoupler", "LockCollar", "MetricLeadScrew", "ShimWasher",
+        "SpacerBlock", "StepperMotor", "VSlotLinearRail", "XtremeSolidVWheel", "AcmeAntiBacklashNutBlock8mm", "CBeamGantryPlate"}),
 }
 BANNED_NAMES = frozenset({
     "__import__", "eval", "exec", "compile", "open", "input", "breakpoint",

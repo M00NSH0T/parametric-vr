@@ -30,7 +30,18 @@ namespace ParametricVR.Net
                 // An exception here would end this coroutine and silently disconnect the
                 // MCP bridge for the rest of the session; skip one beat instead.
                 try{json=JsonConvert.SerializeObject(new{snapshot=Snapshot(),results=pending});}
-                catch(Exception e){Debug.LogWarning("Runtime snapshot failed: "+e.Message);json=null;}
+                catch(Exception e)
+                {
+                    Debug.LogWarning("Runtime snapshot failed: "+e.Message);json=null;
+                    // A result that cannot be serialized would stay queued and fail every
+                    // later poll; report it as an error so the command still completes.
+                    for(int i=0;i<_results.Count;i++)
+                    {
+                        try{JsonConvert.SerializeObject(_results[i]);}
+                        catch(Exception bad){var id=_results[i].GetType().GetProperty("command_id")?.GetValue(_results[i]) as string;
+                            _results[i]=new{command_id=id,result=(object)null,error="Result could not be sent: "+bad.Message};}
+                    }
+                }
                 if(json==null||BackendClient.Instance==null||string.IsNullOrEmpty(BackendClient.Instance.baseUrl)){yield return new WaitForSeconds(2);continue;}
                 using(var request=new UnityWebRequest(BackendClient.Instance.baseUrl.TrimEnd('/')+"/runtime/"+RuntimeId+"/poll","POST"))
                 {
@@ -52,7 +63,7 @@ namespace ParametricVR.Net
             return new {selected_id=ParametricModel.Selected?.InstanceId,focused_dimension=DimensionInput.FocusedModel==ParametricModel.Selected?DimensionInput.FocusedParameter:null,display_unit=DisplayUnits.LengthUnit,view_scale=WorkspaceState.ViewScale,simulation_time_s=Time.time,physics_running=AssemblySystem.IsSimulating,status=AppStatus.Current,
                 models=FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).Select(m=>new{id=m.InstanceId,name=m.DisplayName,template=m.TemplateId,remote_id=m.RemoteId,hardware_id=m.HardwareId,revision=m.Revision,current=m.IsCurrent,locked=m.IsLocked,calibrated=m.ScaleCalibrated,
                     parameters=m.Params.parameters,position_m=V(m.transform.position),rotation_xyzw=new[]{m.transform.rotation.x,m.transform.rotation.y,m.transform.rotation.z,m.transform.rotation.w},bounds_size_m=V(m.GetWorldBounds().size),angular_velocity_rad_s=AngularVelocity(m),role=m.ComponentRole}).ToArray(),
-                mates=AssemblySystem.Capture().Select(m=>new{m.a,m.b,m.kind,anchor_a_m=V(m.anchorA),anchor_b_m=V(m.anchorB),axis_a=V(m.axisA),axis_b=V(m.axisB),m.drive,m.target,m.effort,m.stroke,position=AssemblySystem.IsSimulating?RobotDrives.Position(m):m.angleOffset}).ToArray(),gears=RobotDrives.Capture(),printer=printer==null?null:new{busy=printer.Busy,progress=printer.Progress,pickup_m=V(printer.OutputPosition)},
+                mates=AssemblySystem.Capture().Select(m=>new{m.a,m.b,m.kind,anchor_a_m=V(m.anchorA),anchor_b_m=V(m.anchorB),axis_a=V(m.axisA),axis_b=V(m.axisB),m.drive,m.target,m.effort,m.stroke,position=m.kind=="slider"?(AssemblySystem.IsSimulating?RobotDrives.SliderPosition(m):0):AssemblySystem.IsSimulating?RobotDrives.Position(m):m.angleOffset}).ToArray(),gears=RobotDrives.Capture(),printer=printer==null?null:new{busy=printer.Busy,progress=printer.Progress,pickup_m=V(printer.OutputPosition)},
                 acquisition=AcquisitionPanel.Instance?.State,robotics_review=RoboticsPanel.Instance?.AIReviewState};
         }
         static float[] V(Vector3 v)=>new[]{v.x,v.y,v.z};
@@ -147,9 +158,10 @@ namespace ParametricVR.Net
                     AssemblySystem.BeginMate(mateKind);AssemblySystem.Pick(a,Vector(data["moving_point_m"]),na);AssemblySystem.Pick(b,Vector(data["target_point_m"]),nb);
                     if(AssemblySystem.PickingMate)throw new InvalidOperationException(AppStatus.Current);break;
                 case "drive":
-                    var link=AssemblySystem.Driven(model);if(link==null)throw new InvalidOperationException("Part needs a revolute/slider joint first");
                     string mode=(string)data["mode"];bool sliderMode=mode=="linear"||mode=="pneumatic";
-                    if(mode!="off"&&sliderMode!=(link.kind=="slider"))throw new InvalidOperationException("Drive type does not match joint: sliders take linear/pneumatic, revolutes motor/servo/thrust");
+                    // A part may have several joints (piston: wrist pin and slider); the mode picks one.
+                    var link=AssemblySystem.Driven(model,mode);
+                    if(link==null)throw new InvalidOperationException(mode=="off"?"Part has no revolute/slider joint":sliderMode?"Linear and air drives need a slider mate on this part (piston in a bore)":"Motor, servo and thrust drives need a revolute mate on this part");
                     float effort=(float)data["effort"];if(mode=="pneumatic"&&(effort<=0||effort>.5f))effort=RobotDrives.AutoBore(model);
                     WorkspaceHistory.Record();link.drive=mode;link.target=(float)data["target"];link.effort=effort;
                     result(new{drive=mode,target=link.target,effort=link.effort,piston_force_n=mode=="pneumatic"?link.target*1000*RobotDrives.PneumaticArea(link):(float?)null});break;
@@ -163,13 +175,23 @@ namespace ParametricVR.Net
                     else if(vehicleAction=="stop")VehicleControl.End();
                     else VehicleControl.SetRemoteInput((float)data["throttle"],(float)data["steer"],(float)data["yaw"],(float)data["pitch"],(float)data["roll"],(float)data["hold_s"]);
                     result(VehicleControl.Report());break;
+                case "camera":
+                    string viewAction=(string)data["action"];
+                    if(viewAction=="stop")CameraFeed.Stop();
+                    else if(viewAction=="start")
+                    {
+                        Vector3? direction=null;var d=data["direction"];
+                        if(d!=null&&d.Type==JTokenType.Array)direction=new Vector3((float)d[0],(float)d[1],(float)d[2]);
+                        CameraFeed.Begin(model??ParametricModel.Selected,direction);
+                    }
+                    if(viewAction=="capture")result(new{path=CameraFeed.Capture(),view=CameraFeed.Report()});else result(CameraFeed.Report());break;
                 case "anchor":
                     if(AssemblySystem.IsSimulating)throw new InvalidOperationException("Pause physics before changing anchoring or density");
                     WorkspaceHistory.Record();model.IsLocked=(bool)data["locked"];if(data["density_kg_m3"]?.Type!=JTokenType.Null&&data["density_kg_m3"]!=null)model.DensityKgM3=(float)data["density_kg_m3"];break;
                 case "couple":
                     if(AssemblySystem.IsSimulating)throw new InvalidOperationException("Pause physics before adding a transmission");
                     var first=Model((string)data["first_id"]);var second=Model((string)data["second_id"]);
-                    if(first==second||AssemblySystem.Driven(first)?.kind!="revolute"||AssemblySystem.Driven(second)?.kind!="revolute")throw new InvalidOperationException("Select two different revolute shafts");
+                    if(first==second||AssemblySystem.Driven(first,"motor")==null||AssemblySystem.Driven(second,"motor")==null)throw new InvalidOperationException("Select two different revolute shafts");
                     WorkspaceHistory.Record();RobotDrives.AddGear(first.InstanceId,second.InstanceId,(float)data["ratio"]);var definitions=RobotDrives.Capture();var gear=definitions.First(g=>g.a==first.InstanceId&&g.b==second.InstanceId);gear.max_torque=(float)data["max_torque_nm"];RobotDrives.Restore(definitions);break;
                 case "physics":
                     switch((string)data["action"]){case "run":if(!AssemblySystem.IsSimulating)AssemblySystem.StartSimulation();if(!AssemblySystem.IsSimulating)throw new InvalidOperationException(AppStatus.Current);break;case "pause":AssemblySystem.StopSimulation();break;case "reset":AssemblySystem.ResetSimulation();break;case "demo":RoboticsPanel.CreateDemo();break;case "record":RobotDrives.ToggleRecording();break;case "gravity_on":case "gravity_off":AssemblySystem.StopSimulation();AssemblySystem.Gravity=(string)data["action"]=="gravity_on";break;}

@@ -1,10 +1,13 @@
 using System;
+using System.Collections;
+using System.Globalization;
 using System.IO;
 using System.Text;
 using ParametricVR.Core;
 using ParametricVR.Net;
 using ParametricVR.Parametric;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace ParametricVR.IO
 {
@@ -74,6 +77,96 @@ namespace ParametricVR.IO
                     AppStatus.Set($"STEP save failed: {e.Message}");
                 }
             }));
+        }
+
+        /// <summary>
+        /// 2-D engineering drawing (A3 SVG: third-angle front/top/right views plus an
+        /// isometric, hidden edges dashed, overall dimensions, hole callouts, title block)
+        /// projected by the backend kernel from the part's current values. Local templates
+        /// with an exact-solid adapter are built on the backend first through /models/local
+        /// (the CadToolsPanel conversion); the part in the scene is left as it is.
+        /// </summary>
+        public static void ExportSelectedDrawing()
+        {
+            var model = ParametricModel.Selected;
+            if (model == null) { AppStatus.Set("Select a model first"); return; }
+            if(!model.IsCurrent){AppStatus.Set("CAD rebuild pending or failed; retry regeneration before exporting");return;}
+            string localBody = model.IsRemote ? null : LocalCadRequest.For(model);
+            if (!model.IsRemote && localBody == null)
+            {
+                AppStatus.Set("Drawings need an exact CAD solid (reference meshes: remodel as CAD first)");
+                return;
+            }
+            var client = BackendClient.Instance;
+            if (client == null) return;
+
+            string path = Path.Combine(ExportDir, SafeName(model.DisplayName) + ".svg");
+            string remoteId = model.IsRemote ? model.RemoteId : null;
+            string values = model.IsRemote ? ValuesJson(model) : null;
+            client.StartCoroutine(DownloadDrawing(client, remoteId, values, localBody, path));
+        }
+
+        static IEnumerator DownloadDrawing(BackendClient client, string remoteId, string values, string localBody, string path)
+        {
+            if (remoteId == null)
+            {
+                AppStatus.Set("Building exact CAD solid for the drawing…");
+                using (var convert = new UnityWebRequest(client.baseUrl + "/models/local", "POST"))
+                {
+                    convert.uploadHandler = new UploadHandlerRaw(Encoding.UTF8.GetBytes(localBody));
+                    convert.downloadHandler = new DownloadHandlerBuffer();
+                    convert.SetRequestHeader("Content-Type", "application/json");
+                    convert.timeout = 120;
+                    yield return convert.SendWebRequest();
+                    if (convert.result != UnityWebRequest.Result.Success)
+                    {
+                        AppStatus.Set("Drawing failed: " + BackendClient.ErrorText(convert));
+                        yield break;
+                    }
+                    remoteId = JsonUtility.FromJson<ModelResponse>(convert.downloadHandler.text)?.model_id;
+                }
+                if (string.IsNullOrEmpty(remoteId)) { AppStatus.Set("Drawing failed: backend returned no CAD model"); yield break; }
+            }
+
+            string url = $"{client.baseUrl}/cad/models/{UnityWebRequest.EscapeURL(remoteId)}/drawing?format=svg";
+            if (!string.IsNullOrEmpty(values)) url += "&values=" + UnityWebRequest.EscapeURL(values);
+            AppStatus.Set("Projecting drawing views…");
+            using (var req = UnityWebRequest.Get(url))
+            {
+                req.timeout = 240; // rebuild + hidden-line removal of four views
+                yield return req.SendWebRequest();
+                if (req.result != UnityWebRequest.Result.Success)
+                {
+                    AppStatus.Set("Drawing failed: " + BackendClient.ErrorText(req));
+                    yield break;
+                }
+                try
+                {
+                    var bytes = req.downloadHandler.data;
+                    if (bytes == null || bytes.Length == 0) throw new IOException("backend returned an empty file");
+                    File.WriteAllBytes(path, bytes);
+                    AppStatus.Set($"Drawing saved: {path}");
+                    Debug.Log($"[ParametricVR] Drawing exported to {path}");
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    AppStatus.Set($"Drawing save failed: {e.Message}");
+                }
+            }
+        }
+
+        /// <summary>Current parameter values as a JSON object (name to number), finite values only.</summary>
+        static string ValuesJson(ParametricModel model)
+        {
+            var sb = new StringBuilder("{");
+            foreach (var p in model.Params.parameters)
+            {
+                if (p == null || string.IsNullOrEmpty(p.name) || double.IsNaN(p.value) || double.IsInfinity(p.value)) continue;
+                if (sb.Length > 1) sb.Append(',');
+                sb.Append('"').Append(p.name.Replace("\\", "\\\\").Replace("\"", "\\\"")).Append("\":")
+                  .Append(p.value.ToString("R", CultureInfo.InvariantCulture));
+            }
+            return sb.Append('}').ToString();
         }
 
         /// <summary>

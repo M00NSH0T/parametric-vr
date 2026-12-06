@@ -29,3 +29,6 @@ unity-app/crashlytics-build.properties
 Thumbs.db
 .vs/
 .idea/
+# Written by the Unity integration suite on every run
+/unity-check-results.txt
+/workbench-preview.png

@@ -14,20 +14,11 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import store
 from .executor import run_model_code, ExecutionError
 from .schemas import ModelResponse, ParameterDef
+from . import library_parts, library_standard, library_gears, library_mech, library_electro
 from subprocess import TimeoutExpired
 import base64
 
 router = APIRouter(prefix="/components", tags=["Components"])
-
-Kind = Literal["wheel", "propeller", "brushless_motor", "lipo_battery", "fc_stack",
-               "crank_disk", "connecting_rod", "piston", "cylinder_block"]
-
-
-class ComponentRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    kind: Kind
-    values: dict[str, float] = Field(default_factory=dict)
-
 
 MIN = "align=(Align.CENTER, Align.CENTER, Align.MIN)"
 # name, label, default, min, max, unit
@@ -96,21 +87,100 @@ body=Cylinder(p['big_end_outer']/2,t,{MIN})+Pos(L,0,0)*Cylinder(p['small_end_out
 return body-Cylinder(p['feature_1_diameter']/2,t,{MIN})-Pos(L,0,0)*Cylinder(p['feature_2_diameter']/2,t,{MIN})"""),
     "piston": dict(title="Piston", category="Mechanism", summary="Cylindrical piston with a cross wrist-pin bore",
         params=[("diameter","Diameter",20,3,300,"mm"),("height","Height",18,3,300,"mm"),("op1_hole_diameter","Wrist-pin bore",3.2,.5,100,"mm"),
-                ("op1_hole_z","Wrist-pin height",8,.5,300,"mm")],
+                ("op1_hole_z","Wrist-pin height",8,.5,300,"mm"),
+                # Cross-bore direction (horizontal). Published so mate detection and the
+                # Holes page see the same placed hole the CAD drills (nz defaults to 1 there).
+                ("op1_hole_nx","Wrist-pin direction X",1,-1,1,"count"),("op1_hole_ny","Wrist-pin direction Y",0,-1,1,"count"),
+                ("op1_hole_nz","Wrist-pin direction Z",0,0,0,"count")],
         build="""base=Cylinder(p['diameter']/2,p['height'],align=(Align.CENTER,Align.CENTER,Align.MIN))
-return apply_operation(base,'hole',{'enabled':1,'x':p['diameter']/2,'y':0,'z':p['op1_hole_z'],'nx':1,'ny':0,'nz':0,
+n=sqrt(p['op1_hole_nx']**2+p['op1_hole_ny']**2); nx,ny=p['op1_hole_nx']/n,p['op1_hole_ny']/n
+return apply_operation(base,'hole',{'enabled':1,'x':p['diameter']/2*nx,'y':p['diameter']/2*ny,'z':p['op1_hole_z'],'nx':nx,'ny':ny,'nz':0,
     'diameter':p['op1_hole_diameter'],'depth':0,'count':1,'pattern_radius':0,'angle':0,'rounded':1})"""),
     "cylinder_block": dict(title="Air cylinder", category="Mechanism", summary="Tube closed at one end, for a piston; drill the air port with Holes & pins",
         params=[("outer_diameter","Outer diameter",30,5,400,"mm"),("inner_diameter","Bore",20.4,2,390,"mm"),("height","Length",60,5,800,"mm"),("end_thickness","End wall",6,1,100,"mm")],
         build=f"""od=p['outer_diameter']/2; t=p['end_thickness']
 return Cylinder(od,p['height'],{MIN})-Pos(0,0,t)*Cylinder(min(p['inner_diameter']/2,od-.5),p['height']-t,{MIN})"""),
+    "steering_axle": dict(title="Steering axle", category="Vehicle", summary="Servo-steered front axle: beam with a hub bore for the servo spline and raised stub axles for the wheels",
+        # The stub axles are published as a mirrored face-placed pin (op1_boss_*), so pin
+        # detection in the workbench finds both from the same numbers the CAD uses.
+        params=[("op1_boss_x","Half track (upright outer face)",40,10,300,"mm"),("op1_boss_z","Stub axle height",22,3,200,"mm"),
+                ("op1_boss_diameter","Stub axle diameter",5,1,30,"mm"),("op1_boss_height","Stub axle length",26,2,200,"mm"),
+                ("beam_width","Beam width",12,3,80,"mm"),("beam_thickness","Beam thickness",5,1.5,40,"mm"),("upright_thickness","Upright thickness",5,1.5,40,"mm"),
+                ("hub_diameter","Hub diameter",14,4,80,"mm"),("hub_height","Hub height",4,0,40,"mm"),("bore_diameter","Servo spline bore",5.1,1,30,"mm"),
+                ("op1_boss_nx","Stub direction X",1,1,1,"count"),("op1_boss_ny","Stub direction Y",0,0,0,"count"),("op1_boss_nz","Stub direction Z",0,0,0,"count"),
+                ("op1_boss_mirror","Stub on both sides",1,1,1,"count")],
+        build=f"""s=p['op1_boss_x']; h=p['op1_boss_z']; d=p['op1_boss_diameter']; L=p['op1_boss_height']
+t=p['beam_thickness']; w=p['beam_width']; u=p['upright_thickness']; hh=p['hub_height']
+up=Box(u,w,h+d,{MIN})
+body=Box(2*s,w,t,{MIN})+Pos(-s+u/2,0,0)*up+Pos(s-u/2,0,0)*up
+body=body+Pos(s,0,h)*Rot(0,90,0)*Cylinder(d/2,L,{MIN})+Pos(-s,0,h)*Rot(0,-90,0)*Cylinder(d/2,L,{MIN})
+if hh>0:
+    body=body+Pos(0,0,t)*Cylinder(p['hub_diameter']/2,hh,{MIN})
+return body-Cylinder(p['bore_diameter']/2,t+hh,{MIN})"""),
 }
 # Densities giving typical real masses (assumptions, shown to the user).
 DENSITY = {"wheel": 1100, "propeller": 1200, "brushless_motor": 3300, "fc_stack": 1850,
-           "crank_disk": 2700, "connecting_rod": 2700, "piston": 2700, "cylinder_block": 2700}
+           "crank_disk": 2700, "connecting_rod": 2700, "piston": 2700, "cylinder_block": 2700, "steering_axle": 1250}
+# Display colours (sRGB) so parts read as the real thing in the headset.
+COLOR = {"wheel": (.10, .10, .11), "propeller": (.95, .45, .10), "brushless_motor": (.22, .22, .25), "lipo_battery": (.95, .78, .15),
+         "fc_stack": (.12, .12, .14), "crank_disk": library_parts.ALUMINIUM, "connecting_rod": library_parts.STEEL,
+         "piston": library_parts.ALUMINIUM, "cylinder_block": library_parts.ALUMINIUM, "steering_axle": (.95, .50, .15)}
+METALLIC = {"crank_disk": .2, "connecting_rod": .3, "piston": .2, "cylinder_block": .2}
+# The parts library: about thirty categories in five sections. Each library module holds
+# families (one kind each) with optional standard size presets ("sizes") and a short
+# statement of what the part mates with ("mates").
+SECTIONS = {
+    "Fasteners": ["Screws & bolts", "Nuts", "Washers", "Threaded inserts", "Standoffs & spacers", "Pins & clips"],
+    "Motion": ["Ball bearings", "Roller bearings", "Linear motion", "Shafts & couplings", "Spur & helical gears", "Bevel & worm gears",
+               "Racks & special gears", "Gearboxes", "Belts & pulleys", "Chains & sprockets", "Springs", "Mechanisms"],
+    "Structure": ["Extrusions & profiles", "Brackets & plates", "Hinges & hardware", "Pipe & fittings"],
+    "Actuation": ["Stepper motors", "DC motors & gearmotors", "Servos", "Brushless & propulsion", "Pneumatics", "Wheels & casters"],
+    "Electronics": ["Controller boards", "Sensors", "Switches & controls", "LEDs & displays", "Connectors & wiring", "Power & batteries"],
+}
+SECTION_OF = {category: section for section, categories in SECTIONS.items() for category in categories}
+# The first library parts used broad categories; file them in the finer ones.
+RECATEGORISE = {
+    "wheel": "Wheels & casters", "steering_axle": "Mechanisms", "caster_ball": "Wheels & casters", "propeller": "Brushless & propulsion",
+    "brushless_motor": "Brushless & propulsion", "fc_stack": "Controller boards", "lipo_battery": "Power & batteries",
+    "crank_disk": "Mechanisms", "connecting_rod": "Mechanisms", "piston": "Pneumatics", "cylinder_block": "Pneumatics",
+    "socket_head_screw": "Screws & bolts", "button_head_screw": "Screws & bolts", "countersunk_screw": "Screws & bolts", "hex_bolt": "Screws & bolts",
+    "hex_nut": "Nuts", "nyloc_nut": "Nuts", "washer": "Washers", "heat_set_insert": "Threaded inserts",
+    "hex_standoff": "Standoffs & spacers", "mf_standoff": "Standoffs & spacers", "precision_rod": "Linear motion", "linear_bearing": "Linear motion",
+    "ball_bearing": "Ball bearings", "shaft_collar": "Shafts & couplings", "shaft_coupler": "Shafts & couplings", "gt2_pulley": "Belts & pulleys",
+    "extrusion_2020": "Extrusions & profiles", "corner_bracket": "Brackets & plates", "nema17_stepper": "Stepper motors",
+    "n20_gearmotor": "DC motors & gearmotors", "ultrasonic_sensor": "Sensors", "breadboard_half": "Connectors & wiring",
+    "led_5mm": "LEDs & displays", "tactile_button": "Switches & controls", "cell_18650": "Power & batteries", "aa_holder_4": "Power & batteries",
+}
+LIBRARIES = (library_parts, library_standard, library_gears, library_mech, library_electro)
+VALIDATORS = {}
+for _library in LIBRARIES:
+    for _kind, _spec in _library.CATALOG.items():
+        if _kind in CATALOG:
+            raise RuntimeError(f"Duplicate component kind {_kind!r} in {_library.__name__}")
+        _spec.setdefault("helpers", _library.HELPERS)
+        CATALOG[_kind] = _spec
+        DENSITY[_kind] = _spec["density"]
+        COLOR[_kind] = _spec["color"]
+        METALLIC[_kind] = _spec.get("metallic", 0)
+        VALIDATORS[_kind] = _library.validate
+for _kind, _category in RECATEGORISE.items():
+    CATALOG[_kind]["category"] = _category
+_unfiled = sorted({spec["category"] for spec in CATALOG.values()} - set(SECTION_OF))
+if _unfiled:
+    raise RuntimeError("Library categories without a section: " + ", ".join(_unfiled))
+
+Kind = Literal[tuple(CATALOG)]
+
+
+class ComponentRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+    kind: Kind
+    values: dict[str, float] = Field(default_factory=dict)
 
 
 def validate(kind, v):
+    if kind in VALIDATORS:
+        VALIDATORS[kind](kind, v)
     if kind == "wheel" and not v["bore_diameter"] < v["hub_diameter"] < v["diameter"]:
         raise ValueError("Wheel needs bore < hub < outer diameter")
     if kind == "propeller" and not (v["bore_diameter"] < v["hub_diameter"] < v["diameter"] / 2 and v["blades"] == int(v["blades"])):
@@ -128,8 +198,13 @@ def validate(kind, v):
         raise ValueError("Rod eyes need 0.5 mm wall around each bore, a beam no wider than the eyes, and eyes that do not overlap")
     if kind == "piston" and (v["op1_hole_diameter"] >= v["height"] - 1 or not v["op1_hole_diameter"] / 2 < v["op1_hole_z"] < v["height"] - v["op1_hole_diameter"] / 2):
         raise ValueError("Wrist-pin bore must fit inside the piston height")
+    if kind == "piston" and v["op1_hole_nx"] ** 2 + v["op1_hole_ny"] ** 2 < 1e-6:
+        raise ValueError("Wrist-pin direction must be horizontal (X and Y not both zero)")
     if kind == "cylinder_block" and (v["inner_diameter"] > v["outer_diameter"] - 1 or v["end_thickness"] >= v["height"] - 1):
         raise ValueError("Bore must leave a 0.5 mm wall and the end wall must be shorter than the tube")
+    if kind == "steering_axle" and (v["upright_thickness"] * 2 + v["hub_diameter"] >= v["op1_boss_x"] * 2 or v["bore_diameter"] >= v["hub_diameter"] - 1
+                                    or v["op1_boss_diameter"] >= v["beam_width"] or v["op1_boss_z"] < v["op1_boss_diameter"] / 2):
+        raise ValueError("Steering axle needs the hub between the uprights, a 0.5 mm wall round the bore, stubs narrower than the beam and above its base")
 
 
 def physical(kind, v, volume_mm3):
@@ -150,6 +225,14 @@ def physical(kind, v, volume_mm3):
         note += "; mate the frame with Fixed, the propeller bore to the shaft with Revolute, then give the prop a Rotor thrust drive"
     if kind == "piston":
         note += "; Slider-mate it in an air cylinder bore and give it an Air cylinder drive"
+    if kind == "steering_axle":
+        note += ("; Auto-mate the hub bore onto a servo spline (revolute) and each wheel bore onto a stub axle (revolute), then give the axle a Servo drive."
+                 " Turning radius of the rear-axle centre = wheelbase / tan(steer angle)")
+    if CATALOG[kind].get("describe"):
+        from . import gearing
+        note += "; " + gearing.describe(kind, v)
+    if CATALOG[kind].get("note"):
+        note += "; " + CATALOG[kind]["note"]
     return density, note
 
 
@@ -167,17 +250,61 @@ def source(kind, values):
         params.append(dict(name=name, label=label, value=value, unit=unit, min=lo, max=hi, step=1 if unit == "count" else .1))
     validate(kind, v)
     body = "\n".join("    " + line for line in spec["build"].splitlines())
-    header = "from build123d import *\nfrom math import atan, pi, sqrt\n"
+    header = "from build123d import *\nfrom math import *\n" + spec.get("imports", "")
     if kind == "piston":
         header += "from cad_ops_runtime import apply_operation\n"
+    header += spec.get("helpers", "")
+    header += f"COLOR = {tuple(COLOR[kind])!r}\nMETALLIC = {METALLIC.get(kind, 0)!r}\n"
     return header + "PARAMS = " + repr(params) + "\ndef build(p):\n" + body + "\n", v
+
+
+# Simple first-generation fasteners that the standard (ISO / ASME) families replace in the menu.
+# They stay buildable because templates, voice commands and saved scenes name them.
+HIDDEN = {"socket_head_screw", "button_head_screw", "countersunk_screw", "hex_bolt", "hex_nut", "washer", "heat_set_insert"}
+
+
+# The family whose picture stands for a whole section or category tile; any category not named
+# here uses its first listed family.
+SECTION_ICON = {"Fasteners": "std_socket_head_cap_screw", "Motion": "gear_spur", "Structure": "std_vslot_rail",
+                "Actuation": "nema17_stepper", "Electronics": "fc_stack"}
+CATEGORY_ICON = {"Spur & helical gears": "gear_spur", "Bevel & worm gears": "gear_bevel", "Gearboxes": "gearbox_planetary",
+                 "Screws & bolts": "std_socket_head_cap_screw", "Ball bearings": "std_deep_groove_ball_bearing",
+                 "Stepper motors": "nema17_stepper", "Wheels & casters": "wheel"}
+
+
+def icon_kinds():
+    listed = [k for k in CATALOG if k not in HIDDEN]
+    categories = {}
+    for k in listed:
+        categories.setdefault(CATALOG[k]["category"], k)
+    categories.update({c: k for c, k in CATEGORY_ICON.items() if k in CATALOG})
+    sections = {s: SECTION_ICON[s] if SECTION_ICON.get(s) in CATALOG else categories.get(cats[0], "")
+                for s, cats in SECTIONS.items()}
+    return sections, categories
+
+
+@router.get("/{kind}/icon")
+def component_icon(kind: str, refresh: bool = False):
+    from fastapi.responses import Response
+    from . import icons
+    if kind not in CATALOG:
+        raise HTTPException(404, f"No library part {kind!r}")
+    try:
+        png = icons.icon_for(kind, refresh)
+    except (ValueError, ExecutionError, TimeoutExpired) as exc:
+        raise HTTPException(500, f"Could not draw {kind}: {exc}") from exc
+    return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
 
 @router.get("")
 def list_components():
-    return {"components": [dict(kind=k, title=s["title"], category=s["category"], summary=s["summary"],
+    section_icons, category_icons = icon_kinds()
+    return {"sections": SECTIONS, "section_icons": section_icons, "category_icons": category_icons,
+            "components": [dict(kind=k, title=s["title"], section=SECTION_OF[s["category"]], category=s["category"], summary=s["summary"],
+                                color=list(COLOR[k]), mates=s.get("mates", ""),
+                                sizes=[dict(label=label, values=values) for label, values in s.get("sizes", [])],
                                 parameters=[dict(name=n, label=l, value=d, min=lo, max=hi, unit=u) for n, l, d, lo, hi, u in s["params"]])
-                           for k, s in CATALOG.items()]}
+                           for k, s in CATALOG.items() if k not in HIDDEN]}
 
 
 @router.post("", response_model=ModelResponse, status_code=201)
@@ -197,7 +324,7 @@ def create_component(req: ComponentRequest):
     code += f"DENSITY_KG_M3 = {round(density, 1)!r}\nNOTES = {notes!r}\n"
     model_id = store.save(name, code, result.params)
     return ModelResponse(model_id=model_id, name=name, parameters=[ParameterDef(**p) for p in result.params],
-                         glb_b64=base64.b64encode(result.glb).decode(), density_kg_m3=round(density, 1), notes=notes)
+                         glb_b64=base64.b64encode(result.glb).decode(), density_kg_m3=round(density, 1), notes=notes, kind=req.kind)
 
 
 def stored_physical(code):

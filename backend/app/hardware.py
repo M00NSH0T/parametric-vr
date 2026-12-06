@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import json
+import struct
 from pathlib import Path
 
 from fastapi import APIRouter, HTTPException
@@ -27,6 +28,30 @@ def part(part_id):
     return found
 
 
+def tint(glb: bytes, rgb) -> bytes:
+    """Show a supplier mesh in the product's real colour.
+
+    The stored meshes carry one flat vertex colour and no material. This gives every
+    primitive a matte material in the catalog colour (sRGB, converted to glTF's linear
+    factors) and drops the vertex colour, which glTF would otherwise multiply in.
+    """
+    if glb[:4] != b"glTF":
+        return glb
+    length = struct.unpack("<I", glb[12:16])[0]
+    doc = json.loads(glb[20:20 + length])
+    linear = [c / 12.92 if c <= .04045 else ((c + .055) / 1.055) ** 2.4 for c in rgb]
+    doc["materials"] = [{"name": "catalog colour", "pbrMetallicRoughness": {"baseColorFactor": linear + [1.0], "metallicFactor": 0.0, "roughnessFactor": .6}}]
+    for mesh in doc.get("meshes", []):
+        for primitive in mesh.get("primitives", []):
+            primitive["material"] = 0
+            primitive.get("attributes", {}).pop("COLOR_0", None)
+    text = json.dumps(doc, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    out = bytearray(glb[:12]) + struct.pack("<I", len(text)) + glb[16:20] + text + glb[20 + length:]
+    out[8:12] = struct.pack("<I", len(out))
+    return bytes(out)
+
+
 @router.get("")
 def list_hardware():
     return {"parts": catalog()}
@@ -40,7 +65,10 @@ def import_hardware(part_id: str):
         path = Path(__file__).parent.parent / "output" / "hardware" / (entry["id"] + ".glb")
     if not path.is_file():
         raise HTTPException(503, "This supplier model is not installed")
-    return dict(name=entry["name"], hardware_id=entry["id"], glb_b64=base64.b64encode(path.read_bytes()).decode(),
+    glb = path.read_bytes()
+    if entry.get("color"):
+        glb = tint(glb, entry["color"])
+    return dict(name=entry["name"], hardware_id=entry["id"], glb_b64=base64.b64encode(glb).decode(),
                 provenance=entry["source_url"], supplier_url=entry["supplier_url"], scale_verified=True,
                 output=entry.get("output"))
 

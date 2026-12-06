@@ -413,7 +413,56 @@ Acquisition/analysis run through coroutine HTTP calls and backend jobs. Unity ow
 - **MECH-06 — Proposed:** Round parts (wheels, rollers, props) use convex collision with grippy friction. Parts joined in one mechanism do not collide with each other unless the user turns mechanism contacts on.
 - **MECH-07 — Proposed, open:** A camera-hardware FPV preview for the car, a rectangular hole pattern (board standoffs off the part centre), and a mirror-and-mate assembly shortcut were found but are not implemented.
 
-**Evidence (2026-12-06):** backend features and tests are in place, and Unity code compiles offline. **Not verified live:** none of the Unity-side MECH behaviour has run in the simulator since these edits. Pass 2 of the three mechanisms was carried out against the backend only (quad frame mount pattern, chassis corners, crank-pin and drone-arm FEA). A live pass 2 in the headset or simulator remains outstanding.
+**Evidence (2026-12-06):** backend features and tests are in place, and Unity code compiles offline. **Not verified live:** none of the Unity-side MECH behaviour has run in the simulator since these edits. Pass 2 of the three mechanisms was carried out against the backend only (quad frame mount pattern, chassis corners, crank-pin and drone-arm FEA). A live pass 2 in the headset or simulator remains outstanding. *(The "not verified live" statement is superseded in part by the live editor evidence below.)*
+
+**Evidence (live editor session, later on 2026-12-06; assistant work, not owner decisions):** the assistant rebuilt the three mechanisms in the Unity editor (desktop Play mode, live PhysX) through the AI bridge. These are verified runtime results in the editor. The XR Simulator, a Quest and the VR panel flow are still untested. Details: [implementation status](IMPLEMENTATION_STATUS.md) and [engineering benchmarks](ENGINEERING_BENCHMARKS.md#unity-physx-mechanisms-live-2026-12-06).
+
+- MECH-01: the air motor, the car (pass 1: 4WD; pass 2: rear drive with servo steering, camera, Arduino UNO and 2S pack) and the drone were built and run. Gaps found and closed in this session: no front axle for servo steering (new steering axle component); locked-axle turning (electronic differential); servos 5–10× slower than rated; a flight controller that ignored the battery and motors; a piston drive landing on the wrist pin; an AI-bridge serialization failure that stopped the bridge; a drifted MCP component list.
+- MECH-03: all auto mates came out as intended (car pass 2: fixed × 7, revolute × 4; drone: fixed × 6, revolute × 4). Assistant implementation choice: a pin in a bore is revolute unless the bore is longer than the pin part by more than a pin diameter, which gives a slider; motor and servo shafts are always revolute.
+- MECH-05: measured against hand calculations: air-motor dyno −4.0 to −4.5 % (cause unconfirmed); car straight speed −1.2 %; turning radius +10 to +19 % (understeer, no tyre model); servo settles exactly and reaches 90 % within 4–15 ms of the rated time; drone hover thrust equals weight, pitch acceleration −0.1 %, open-loop climb 0.0 to +0.1 % (with all rotors spinning one way; see the benchmark correction). Reproduced by the `backend/live_benchmarks/` scripts in a second editor run the same day.
+- MECH-07: a camera view from an assembly camera (`CameraFeed`, `workshop_camera`) is implemented, and frames were captured live; its field of view is an assumed value. The rectangular hole pattern and mirror-and-mate shortcut remain open.
+- Limits: TGS solver unchanged; the 500 Hz mechanism step needs a Quest frame-time check; motors are ideal speed-controlled joints, not DC torque-speed curves; no tyre slip model.
+
+## Feature 27 First Quest headset test feedback
+
+**Status: Owner-confirmed requirements, 2026-12-06,** from the owner's first session with the build on the Quest 3. They take precedence over earlier assistant designs for the same interactions (Feature 21 and 24 handle and thumbstick details).
+
+- **HSET-01 — Owner-confirmed:** The app has an in-app way to exit.
+- **HSET-02 — Owner-confirmed:** Dimension handles are grabbable: "I should be able to move the controller near opposing handles, grab them and move them as I wish." Thumbstick adjustment is for fine tuning only. The numpad for exact values is a rarely needed fallback that opens only when the user clicks into a value.
+- **HSET-03 — Owner-confirmed:** The parts library is greatly expanded, with parts shown in colour where possible.
+- **HSET-04 — Owner-confirmed:** Parts are collidable and easier to mate. Placing a screw adds the holes automatically, and the model's mates are fixed in an intelligent way.
+- **HSET-05 — Owner-confirmed:** Extrusions and cuts are intuitive:
+  - Extrusions can easily be layered on top of a part.
+  - The user can extrude along complex paths drawn by hand.
+  - For a cut, the user lines up a plane with the controller, draws the profile on it (circles, rectangles, polygons, freehand shapes, edited with handles on the 2D geometry), then pushes or pulls it into the part to the depth wanted.
+  - "Controllers should just make this all faster and more exact."
+- **HSET-06 — Owner-confirmed:** The printer (fabrication station) can be moved. The user aims at it and moves it closer or farther with a thumbstick, and grabs its handles to orient it; it stays level.
+
+**Assistant implementation choices (pending owner review):**
+- HSET-01: **Exit app** in the workbench header, confirmed by a second press, with no automatic save.
+- HSET-02: a grip at each end of a span, taken with grip from within 5 cm; hand moves snap to 1 mm (1/16 in) and the holding hand's stick adds 0.1 mm (1/64 in). The free right stick fine-tunes only the dimension the ray points at.
+- HSET-06: the ray plus the right stick, with sideways turning; side carry handles turn it about the vertical only; its pose persists.
+
+**Owner follow-ups to HSET-03 and the menus (2026-12-06, owner-confirmed):**
+- **HSET-07 — Owner-confirmed:** The library is far larger than 30 parts: "Maybe 30 categories." Each family carries the specs that decide what it mates with. Example given: "take gears ... list all the types of gears ... each gear has specs that determine what it can mate to. And then there are prebuilt gear boxes."
+- **HSET-08 — Owner-confirmed:** "Gearing ratios are something I'd like to intuitively be able to calculate in here."
+- **HSET-09 — Owner-confirmed:** "the menus should be more graphical. Gear icon for gears. Too many words."
+- **HSET-10 — Owner-confirmed:** Before the next version ships, research the top desktop and VR CAD tools (manuals and reviews), "Blend the best features from each as best you can and include all the common ones."
+
+- **HSET-11 — Owner-confirmed (2026-12-06):** "don't limit yourself to just a dozen ideas from the research." Every best-of idea in the three survey reports is triaged and as many as practical are built (the triage table is in [CAD feature survey §4](CAD_FEATURE_SURVEY.md)).
+
+- **HSET-12 — Owner feedback (2026-12-06):** Opening a second menu while the main menu is pinned to the controller must not overlap it: in the first feedback build "they blend together in an unintended way." Assistant choice (pending owner review): one palette pinned to the left controller at a time; the newest takes the spot and the workbench returns when it closes.
+
+**Assistant implementation choices for HSET-03/04/05/07–11 (pending owner review):**
+- HSET-07: five sections and about 30 categories; standard ISO/ASME fasteners, bearings, flanges and pipe from bd_warehouse tables; 21 gear families and six gearbox types; size chips per family and a "mates with" line; superseded simple fasteners hidden from the menu but still buildable.
+- HSET-08: `/gearing/mesh` checks module, pressure angle, helix hands, tip clearance, bevel pairing and worm leads; the Gears tool snaps parallel pairs to the centre distance with teeth interleaved, couples them and labels the ratio; Ratios shows the train's speed, torque, direction and efficiency.
+- HSET-09: picture tiles rendered from each family's default part; white tool glyphs tinted by role (blue view, purple create, amber edit, green run, red delete); one word under each icon; quick wheel of eight icon slots.
+- HSET-04: held parts collide (convex hull of the held part against exact meshes; Solid / Ghost toggle); the Fasten tool, or standing a screw on a face and letting go, drills clearance and tap holes through every part on the screw's axis, fixes the screw to them, groups them and adds a nut to a through bolt.
+- HSET-05: sketch tool with the plane on the support controller (left trigger snaps it to a face), 2-D shapes with grips, push/pull depth to add or cut, and hand-drawn sweep paths.
+- HSET-10: survey and blend in [CAD feature survey](CAD_FEATURE_SURVEY.md); added shell, row / circle arrays, revolve (backend) and a parts list as common features.
+- HSET-11: added measure (persistent rulers, corner and hole-centre snap, Set drives a part to a typed distance), clash check, exploded view, section plane (grabbable, orange cut faces), feature history (suppress, roll back), booleans (Join / Cut / Intersect as an editable feature), Fill holes (screw copies into every matching hole), Select similar, repeat copy, arithmetic entry, paint and physical materials (density), versions and autosave, saved views, controller hints, a contextual selection bar, a gizmo (1 mm / 15° steps), reel-while-holding and sweep selection. Then: magnetic snap on release (a pin seats coaxially in a matching bore and gets the inferred mate; a face within 3 mm and 5° closes flush; Assemble → Snap on/off), a live clearance readout while holding, axis inference and a stick-click axis lock while moving, shared variables with linked dimensions ("wall = 12", wall*2, width/2), copy along a hand-drawn path, 2-D drawing export (A3 SVG: three views, isometric, overall dimensions, hole callouts, title block) and 100 electronics families (motors, servos, boards, sensors, switches, displays, connectors, power). Also revolve and loft drawing modes in the sketch tool, freehand-to-shape cleanup and midplanes; sketch depth that snaps "up to" parallel part faces and "through" the part (voice "through all"); a two-hand explode gesture (spread to explode, close to collapse, a hand-over still works); and a wrist quick menu (left controller palm-up: undo, redo, measure, section, explode, save).
+
+Status and evidence: [implementation status](IMPLEMENTATION_STATUS.md).
 
 ## Updated menu-quality requirements
 

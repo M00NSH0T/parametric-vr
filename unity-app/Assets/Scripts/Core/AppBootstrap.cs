@@ -38,6 +38,7 @@ namespace ParametricVR.Core
             gameObject.AddComponent<VehicleControl>();
             gameObject.AddComponent<HolographicWorkspace>();
             gameObject.AddComponent<ControllerToolbelt>();
+            gameObject.AddComponent<WristMenu>();
             gameObject.AddComponent<ThumbstickDimensionEditor>();
             BuildLighting();
             BuildWorkspace();
@@ -104,6 +105,8 @@ namespace ParametricVR.Core
             robotics.transform.SetParent(workspace.transform,false);
             robotics.transform.position = new Vector3(.55f,1.15f,.85f);
             robotics.transform.rotation=Quaternion.Euler(0,20,0);
+            var parts=new GameObject("Parts library").AddComponent<PartsLibraryPanel>();
+            parts.transform.SetParent(workspace.transform,false);parts.transform.position=new Vector3(.5f,1.3f,.8f);parts.transform.rotation=Quaternion.Euler(0,20,0);
             var library=new GameObject("Hardware library").AddComponent<HardwareLibraryPanel>();
             library.transform.SetParent(workspace.transform,false);library.transform.position=new Vector3(.55f,1.35f,.85f);library.transform.rotation=Quaternion.Euler(0,20,0);
             var printer=new GameObject("Fabrication station").AddComponent<FabricationStation>();

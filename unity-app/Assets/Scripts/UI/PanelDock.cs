@@ -11,6 +11,8 @@ namespace ParametricVR.UI
         static readonly List<GameObject> Panels=new List<GameObject>();
         static bool _restoreWorkbench;
         public static void Register(GameObject panel){Panels.RemoveAll(p=>p==null);Panels.Add(panel);}
+        /// <summary>The workbench was hidden to make room for another palette on the controller: show it again when that closes.</summary>
+        public static void WorkbenchSteppedAside(){_restoreWorkbench=true;}
         public static void CloseAll()
         {
             foreach(var panel in Panels)if(panel!=null)panel.SetActive(false);

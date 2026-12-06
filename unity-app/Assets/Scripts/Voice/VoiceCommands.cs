@@ -19,7 +19,37 @@ namespace ParametricVR.Voice
                 case "use inches":case "switch to inches":case "imperial units":DisplayUnits.Set("in");return true;
                 case "use metric":case "switch to metric":case "metric units":DisplayUnits.Set("mm");return true;
                 case "undo":WorkspaceHistory.Undo();return true;
-                case "open library":case "hardware library":HardwareLibraryPanel.Instance?.Show();return true;
+                case "open library":case "parts library":case "show parts":PartsLibraryPanel.Instance?.Show("sections");return true;
+                case "hardware library":case "hardware catalog":HardwareLibraryPanel.Instance?.Show();return true;
+                case "fasten":case "add screw":ControllerToolbelt.Instance?.Activate(WorkshopTool.Fasten);return true;
+                case "sketch":case "cut":ControllerToolbelt.Instance?.Activate(WorkshopTool.Sketch);return true;
+                case "gear ratio":case "mesh gears":GearMesh.Begin();return true;
+                case "measure":case "ruler":MeasureTool.Begin();return true;
+                case "save version":case "save a version":Versions.Save();return true;
+                case "versions":case "show versions":PartsLibraryPanel.Instance?.Show("versions");return true;
+                case "paint":case "colour":case "color":case "material":PartsLibraryPanel.Instance?.Show("paint");return true;
+                case "join parts":case "combine":case "union":CombineTool.Begin("union");return true;
+                case "subtract":case "cut away":CombineTool.Begin("cut");return true;
+                case "intersect":CombineTool.Begin("intersect");return true;
+                case "gizmo":case "move tool":case "show gizmo":Gizmo.Toggle();return true;
+                case "select similar":case "select matching":SpatialSelection.SelectSimilar();return true;
+                case "fill holes":case "fill all holes":FastenTool.Replicate(ParametricModel.Selected);return true;
+                case "snap on":case "magnetic snap":case "snap parts":AssemblySystem.SnapOnRelease=true;AppStatus.Set("Snap on: a pin let go near a matching bore seats and mates itself");return true;
+                case "make a drawing":case "export drawing":case "engineering drawing":case "2d drawing":case "drawing":ParametricVR.IO.ExportManager.ExportSelectedDrawing();return true;
+                case "revolve":case "lathe":case "revolve sketch":SketchTool.BeginRevolve();return true;
+                case "loft":case "loft sketch":SketchTool.BeginLoft();return true;
+                case "through all":case "cut through":case "through":SketchTool.ThroughAll();return true;
+                case "path copy":case "copy along path":case "copy along a path":case "array along path":PathCopy.Begin();return true;
+                case "snap off":case "no snap":AssemblySystem.SnapOnRelease=false;AppStatus.Set("Snap off");return true;
+                case "show controls":case "show hints":case "hide hints":ControllerHints.Toggle();return true;
+                case "clear rulers":MeasureTool.Clear();MeasureTool.Cancel();return true;
+                case "section":case "section view":case "cut view":SectionView.On();return true;
+                case "flip section":SectionView.Flip();return true;
+                case "close section":case "uncut":SectionView.Off();return true;
+                case "explode":case "exploded view":ExplodeView.Explode();return true;
+                case "collapse":case "put it back together":ExplodeView.Collapse();return true;
+                case "check interference":case "check clashes":case "clash check":ClashCheck.Run();return true;
+                case "history":case "feature history":case "timeline":PartsLibraryPanel.Instance?.Show("history");return true;
                 case "make a mount":case "mount selected":HardwareLibraryPanel.Instance?.MountSelected();return true;
                 case "show tools":WorkbenchPanel.Instance?.ShowPage("Create");return true;
                 case "redo":WorkspaceHistory.Redo();return true;
@@ -41,6 +71,7 @@ namespace ParametricVR.Voice
             }
             if(command.StartsWith("search models for ")){AcquisitionPanel.Instance?.Command("search",command.Substring(18));return true;}
             if(command.StartsWith("search object ")){AcquisitionPanel.Instance?.Command("search",command.Substring(14));return true;}
+            if(TryVariable(command))return true;
             if(TryDimension(command))return true;
             var match=Regex.Match(command,@"^set (motor|servo|actuator) to (-?\d+(?:\.\d+)?)\s*(rpm|degrees?|millimeters?|mm|meters?|m)?$");
             if(!match.Success)return false;
@@ -52,6 +83,39 @@ namespace ParametricVR.Voice
             WorkspaceHistory.Record();link.drive=kind=="motor"?"motor":kind=="servo"?"servo":"linear";
             if(kind=="actuator"&&!Regex.IsMatch(match.Groups[3].Value,@"^(meters?|m)$"))target*=.001f;
             link.target=target;AppStatus.Set("Drive command updated");return true;
+        }
+        /// <summary>"variable wall 3 mm", "set variable wall to 4", "rename variable v1 to wall", "remove variable wall", "use wall" (links the tapped dimension).</summary>
+        static bool TryVariable(string command)
+        {
+            var rename=Regex.Match(command,@"^rename variable\s+(.+?)\s+(?:to|as)\s+(.+)$");
+            if(rename.Success){Variables.Rename(rename.Groups[1].Value,rename.Groups[2].Value,out _);return true;}
+            var remove=Regex.Match(command,@"^(?:remove|delete) variable\s+(.+)$");
+            if(remove.Success){var name=Variables.Normalize(remove.Groups[1].Value);if(Variables.Get(name)==null)AppStatus.Set("No variable called "+name);else Variables.Remove(name);return true;}
+            var use=Regex.Match(command,@"^(?:use|link to|follow)\s+(?:variable\s+)?(.+)$");
+            if(use.Success&&Variables.Get(Variables.Normalize(use.Groups[1].Value))!=null){Variables.LinkFocused(Variables.Normalize(use.Groups[1].Value));return true;}
+            var set=Regex.Match(command,@"^(?:(?:set|make|change)\s+)?variable\s+([a-z_][a-z0-9_ ]*?)\s+(?:to\s+|=\s*|is\s+|as\s+)?(-?[\d.].*)$");
+            if(!set.Success)
+            {
+                // "set wall to 4" when wall is an existing variable and not a dimension of the selected part
+                var existing=Regex.Match(command,@"^(?:set|change|make)\s+([a-z_][a-z0-9_]*)\s+(?:to|=)\s+(-?[\d.].*)$");
+                if(!existing.Success||Variables.Get(existing.Groups[1].Value)==null)return false;
+                set=existing;
+            }
+            string variable=Variables.Normalize(set.Groups[1].Value),text=SpokenMath(set.Groups[2].Value.Trim());
+            var unitMatch=Regex.Match(text,@"(mm|millimeters?|millimetres?|cm|centimeters?|centimetres?|m|meters?|metres?|in|inch|inches|deg|degrees?)$");
+            string unit=!unitMatch.Success?(Variables.Get(variable)?.unit??DisplayUnits.LengthUnit):unitMatch.Value.StartsWith("mm")||unitMatch.Value.StartsWith("milli")?"mm":unitMatch.Value.StartsWith("cm")||unitMatch.Value.StartsWith("centi")?"cm":unitMatch.Value=="m"||unitMatch.Value.StartsWith("met")?"m":unitMatch.Value.StartsWith("in")?"in":"deg";
+            string number=(unitMatch.Success?text.Substring(0,unitMatch.Index):text).Trim();
+            var probe=new ParameterDef(variable,variable,Variables.Get(variable)?.value??0,unit,-1e9,1e9);
+            if(!DimensionInput.Arithmetic(number,probe,out string worked,out string error)){AppStatus.Set(error);return true;}
+            if(!double.TryParse(worked,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out double value)){AppStatus.Set("Say a number for "+variable);return true;}
+            if(DisplayUnits.IsLength(unit)){value=DisplayUnits.Convert(value,unit,"mm");unit="mm";}
+            Variables.Set(variable,value,unit,out _);return true;
+        }
+        static string SpokenMath(string value)
+        {
+            value=Regex.Replace(value,@"\btimes\b|\bmultiplied by\b","*");value=Regex.Replace(value,@"\bdivided by\b|\bover\b","/");
+            value=Regex.Replace(value,@"\bplus\b","+");value=Regex.Replace(value,@"\bminus\b","-");value=Regex.Replace(value,@"\bpoint\b",".");
+            return Regex.Replace(value,@"\s*([*/+])\s*","$1");
         }
         static bool TryDimension(string command)
         {
@@ -77,6 +141,7 @@ namespace ParametricVR.Voice
             string value=match.Groups[2].Value;
             var words=new System.Collections.Generic.Dictionary<string,string>{{"zero","0"},{"one","1"},{"two","2"},{"three","3"},{"four","4"},{"five","5"},{"six","6"},{"seven","7"},{"eight","8"},{"nine","9"},{"ten","10"}};
             value=Regex.Replace(value,@"^[a-z]+",m=>words.TryGetValue(m.Value,out var number)?number:m.Value);
+            value=SpokenMath(value);
             if(!DimensionInput.TryApply(model,parameter.name,value,out string message))AppStatus.Set(message);
             return true;
         }

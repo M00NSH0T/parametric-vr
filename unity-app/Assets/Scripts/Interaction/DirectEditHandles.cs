@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using ParametricVR.Core;
 using ParametricVR.Parametric;
 using ParametricVR.UI;
@@ -82,13 +83,20 @@ namespace ParametricVR.Interaction
                 Line(start,start+offset,color);Line(end,end+offset,color);Line(start+offset,end+offset,color);
                 var tick=axis==Vector3.up?Vector3.right*.004f:Vector3.up*.004f;
                 Line(start+offset-tick,start+offset+tick,color);Line(end+offset-tick,end+offset+tick,color);
-                var go=GameObject.CreatePrimitive(PrimitiveType.Sphere);
-                go.layer=5;
-                go.name="Push/pull "+parameter.name; go.transform.SetParent(_root.transform,false);
-                go.transform.localPosition=end+offset;go.transform.localScale=Vector3.one*.012f;
-                go.GetComponent<Renderer>().sharedMaterial=Cached(GripMaterials,color,"Unlit/Color");
-                var handle=go.AddComponent<DirectDimensionHandle>(); handle.Init(_model,parameter,axis,gain);
-                var focus=go.AddComponent<DimensionFocusTarget>();focus.Model=_model;focus.Parameter=parameter.name;
+                // A grip on each end of a span (one for a radius or a feature position), so either
+                // end can be grabbed and moved, or both at once with two hands.
+                bool moveOnly=IsPosition(parameter.name),radius=parameter.name.Contains("radius");
+                bool centred=gain>1.5||axis==Vector3.up&&mesh.bounds.min.y<-1e-4f&&Mathf.Abs(mesh.bounds.center.y)<.05f*Mathf.Max(mesh.bounds.extents.y,1e-4f);
+                foreach(bool isEnd in moveOnly||radius?new[]{true}:new[]{false,true})
+                {
+                    var go=GameObject.CreatePrimitive(PrimitiveType.Sphere);
+                    go.layer=5;
+                    go.name=(isEnd?"Dimension grip end ":"Dimension grip start ")+parameter.name; go.transform.SetParent(_root.transform,false);
+                    go.transform.localPosition=(isEnd?end:start)+offset;go.transform.localScale=Vector3.one*DirectDimensionHandle.Size;
+                    go.GetComponent<Renderer>().sharedMaterial=Cached(GripMaterials,color,"Unlit/Color");
+                    go.AddComponent<DirectDimensionHandle>().Init(_model,parameter,axis,Vector3.Dot(start,axis),Vector3.Dot(end,axis),isEnd,centred,moveOnly,radius);
+                    var focus=go.AddComponent<DimensionFocusTarget>();focus.Model=_model;focus.Parameter=parameter.name;
+                }
                 var labelOffset=axis==Vector3.up?Vector3.left*.04f:axis==Vector3.forward?Vector3.right*.045f:new Vector3(0,-.025f,-.012f);
                 if(IsInner(parameter.name))labelOffset=new Vector3(0,.034f,0); // clear of the opening it measures
                 else if(elevated)labelOffset=axis==Vector3.forward?Vector3.right*.045f:new Vector3(-(Vector3.Distance(start,end)*.5f+.045f),0,0);
@@ -99,6 +107,9 @@ namespace ParametricVR.Interaction
             }
         }
         static bool IsInner(string name)=>name.Contains("inner")||name.Contains("bore")||name.Contains("hole");
+        /// <summary>Feature placements (CAD x / y offsets): the grip moves the feature rather than resizing a span.</summary>
+        static bool IsPosition(string name)=>name.EndsWith("_x")||name.EndsWith("_y")||name.EndsWith("_z");
+        void Update(){DirectDimensionHandle.Step();}
         /// <summary>
         /// Values with no single span on the part (gear module, thread pitch, wall,
         /// edge-feature sizes, mirror settings) stay on the numpad, voice, thumbstick
@@ -157,34 +168,166 @@ namespace ParametricVR.Interaction
         void OnDestroy() { if(_root!=null) Destroy(_root); }
     }
 
+    /// <summary>
+    /// Grip on one end of a dimension. Reach it with either controller and squeeze grip (or drag it
+    /// with the trigger ray): that end follows the hand while the opposite end stays where it is, and
+    /// holding both ends places both. Hand moves snap to whole display steps (1 mm, 1/16 in); the
+    /// holding hand's stick adds fine steps (0.1 mm, 1/64 in). Typing a value is the fallback: click
+    /// the value label to open the numpad.
+    /// </summary>
     public class DirectDimensionHandle : MonoBehaviour, IPointerDraggable
     {
-        public static bool Dragging;
-        ParametricModel _model; ParameterDef _parameter; Vector3 _axis,_start,_normal; double _value,_gain=1;
-        /// <param name="gain">2 for a dimension centered on the part origin (both ends move).</param>
-        public void Init(ParametricModel model,ParameterDef parameter,Vector3 axis,double gain=1) { _model=model;_parameter=parameter;_axis=axis;_gain=gain; }
+        public const float Size=.016f,Reach=.05f;
+        static readonly List<DirectDimensionHandle> All=new List<DirectDimensionHandle>(),Held=new List<DirectDimensionHandle>();
+        static readonly Dictionary<ParameterDef,double> Fine=new Dictionary<ParameterDef,double>();
+        static Matrix4x4 _toWorld,_toBase;static ParametricModel _held;
+        public static bool Dragging=>Held.Count>0;
+        public ParametricModel Model{get;private set;}
+        public ParameterDef Parameter{get;private set;}
+        Vector3 _axis,_home,_pointer;Plane _plane;Transform _hand;OVRInput.Controller _controller;
+        float _buildStart,_buildEnd,_s0,_e0,_grabOffset,_nextStep;double _buildValue,_v0;bool _isEnd,_centred,_moveOnly,_radius,_ray;
+
+        /// <param name="start">Model-local coordinate of the span's start along <paramref name="axis"/>.</param>
+        /// <param name="centred">The span grows at both ends (centred on the part origin) rather than from its start.</param>
+        public void Init(ParametricModel model,ParameterDef parameter,Vector3 axis,float start,float end,bool isEnd,bool centred,bool moveOnly,bool radius)
+        {
+            Model=model;Parameter=parameter;_axis=axis;_buildStart=start;_buildEnd=end;_isEnd=isEnd;_centred=centred;_moveOnly=moveOnly;_radius=radius;
+            _buildValue=parameter.value;_home=transform.localPosition;
+        }
+        void OnEnable(){All.Add(this);}
+        void OnDisable(){All.Remove(this);_hand=null;_ray=false;if(Held.Remove(this))Rebase();}
+
+        (float start,float end) Span(double value)
+        {
+            float length=(float)UnitsUtil.ToMeters(value,Parameter.unit);
+            if(_centred&&!_radius){float mid=(_buildStart+_buildEnd)*.5f;return(mid-length*.5f,mid+length*.5f);}
+            return(_buildStart,_buildStart+length);
+        }
+        float MoveCoordinate(double value)=>_buildEnd+(float)((value-_buildValue)*UnitsUtil.ToMeters(1,Parameter.unit));
+        float Along(Vector3 world)=>Vector3.Dot(_toBase.MultiplyPoint3x4(world),_axis);
+        float Target=>Along(_pointer)-_grabOffset;
+        void Show(float coordinate){transform.localPosition=_home+_axis*(coordinate-(_isEnd?_buildEnd:_buildStart));}
+
+        static DirectDimensionHandle Nearest(Vector3 point)
+        {
+            DirectDimensionHandle best=null;float distance=Reach;
+            foreach(var h in All){if(Held.Contains(h))continue;float d=Vector3.Distance(h.transform.position,point);if(d<distance){best=h;distance=d;}}
+            return best;
+        }
+        /// <summary>Grip pressed: take the nearest dimension grip within reach of this hand, if any.</summary>
+        public static bool TryGrab(OVRInput.Controller controller,Transform hand)
+        {
+            var handle=hand==null?null:Nearest(hand.position);if(handle==null)return false;
+            handle._hand=hand;handle._controller=controller;handle._ray=false;handle._pointer=hand.position;handle.Begin();
+            return Held.Contains(handle);
+        }
+        public static void Release(OVRInput.Controller controller)
+        {
+            for(int i=Held.Count-1;i>=0;i--)if(Held[i]._hand!=null&&Held[i]._controller==controller){Held[i]._hand=null;Held.RemoveAt(i);Rebase();}
+        }
+        void Begin()
+        {
+            if(Model==null||Model.IsLocked||AssemblySystem.IsSimulating){_hand=null;_ray=false;AppStatus.Set("Pause physics and unlock the part before resizing it");return;}
+            if(Held.Count>0&&_held!=Model){foreach(var h in Held){h._hand=null;h._ray=false;}Held.Clear();}
+            if(Held.Count==0)WorkspaceHistory.Record();
+            Held.Add(this);Rebase();DimensionInput.Focus(Model,Parameter.name);
+            string unit=DisplayUnits.For(Parameter.unit);
+            AppStatus.Set(Parameter.label+" · move the grip (snaps to "+StepText(CoarseStep(unit),unit)+") · stick up/down fine-tunes "+StepText(FineStep(unit),unit)+" · click the value to type it");
+        }
+        /// <summary>Re-reads the part and every held grip whenever a grip is taken or let go, so a second hand joins smoothly.</summary>
+        static void Rebase()
+        {
+            if(Held.Count==0){_held=null;Fine.Clear();return;}
+            _held=Held[0].Model;if(_held==null){Held.Clear();return;}
+            _toWorld=_held.transform.localToWorldMatrix;_toBase=_held.transform.worldToLocalMatrix;Fine.Clear();
+            foreach(var h in Held)
+            {
+                h._v0=h.Parameter.value;(h._s0,h._e0)=h.Span(h._v0);
+                h._grabOffset=h.Along(h._pointer)-(h._moveOnly?h.MoveCoordinate(h._v0):h._isEnd?h._e0:h._s0);
+                // Keep a typed or fine-tuned value that is off the snap grid until the hand moves it.
+                string unit=DisplayUnits.For(h.Parameter.unit);double shown=DisplayUnits.Convert(h._v0,h.Parameter.unit,unit),step=CoarseStep(unit);
+                Fine[h.Parameter]=shown-Math.Round(shown/step)*step;
+            }
+        }
+        public static void Step()
+        {
+            Highlight();
+            if(Held.Count==0)return;
+            if(_held==null||_held.IsLocked||AssemblySystem.IsSimulating||DimensionNumpad.IsOpen){foreach(var h in Held){h._hand=null;h._ray=false;}Held.Clear();Rebase();return;}
+            foreach(var h in Held)if(h._hand!=null)h._pointer=h._hand.position;
+            FineTune();
+            var shift=Vector3.zero;
+            foreach(var parameter in Held.Select(h=>h.Parameter).Distinct().ToList())
+            {
+                var group=Held.Where(h=>h.Parameter==parameter).ToList();var first=group[0];
+                double unit=UnitsUtil.ToMeters(1,parameter.unit);Fine.TryGetValue(parameter,out double fine);
+                if(first._moveOnly)
+                {
+                    Apply(parameter,first._v0+(first.Target-first.MoveCoordinate(first._v0))/unit,fine);
+                    first.Show(first.MoveCoordinate(parameter.value));continue;
+                }
+                var end=group.FirstOrDefault(h=>h._isEnd);var start=group.FirstOrDefault(h=>!h._isEnd);
+                float s0=first._s0,e0=first._e0,sT=start!=null?start.Target:s0,eT=end!=null?end.Target:e0;
+                Apply(parameter,(eT-sT)/unit,fine);
+                var (sN,eN)=first.Span(parameter.value);
+                // Move the part so the end that is not held stays where it was (both held: centre between the hands).
+                float delta=first._radius?0:start!=null&&end!=null?(sT+eT-sN-eN)*.5f:end!=null?s0-sN:e0-eN;
+                shift+=first._axis*delta;
+                foreach(var h in All)if(h.Model==_held&&h.Parameter==parameter)h.Show(h._isEnd?eN:sN);
+            }
+            _held.transform.position=_toWorld.MultiplyPoint3x4(shift);
+        }
+        static void Apply(ParameterDef parameter,double value,double fine)
+        {
+            string unit=DisplayUnits.For(parameter.unit);double step=CoarseStep(unit);
+            double shown=Math.Round(DisplayUnits.Convert(value,parameter.unit,unit)/step)*step+fine;
+            double next=Math.Round(DisplayUnits.Convert(shown,unit,parameter.unit),9);
+            if(Math.Abs(next-parameter.value)>1e-9){_held.SetParameter(parameter.name,next);ParametricVR.UI.Variables.Bind(_held,parameter.name,null);}
+        }
+        /// <summary>The holding hand's stick nudges that dimension in fine steps; a hand move then keeps the nudge.</summary>
+        static void FineTune()
+        {
+            if(!RigRefs.IsXR)return;
+            foreach(var h in Held)
+            {
+                if(h._hand==null&&!h._ray)continue;
+                float y=OVRInput.Get(OVRInput.Axis2D.PrimaryThumbstick,h._controller).y;
+                if(Mathf.Abs(y)<.55f){h._nextStep=0;continue;}
+                if(Time.unscaledTime<h._nextStep)continue;
+                h._nextStep=Time.unscaledTime+(h._nextStep==0?.35f:Mathf.Abs(y)>.9f?.08f:.18f);
+                Fine.TryGetValue(h.Parameter,out double fine);Fine[h.Parameter]=Math.Round(fine+Math.Sign(y)*FineStep(DisplayUnits.For(h.Parameter.unit)),9);
+            }
+        }
+        /// <summary>A grip within reach of a hand grows, so the user can see which one grip will take.</summary>
+        static void Highlight()
+        {
+            DirectDimensionHandle left=null,right=null;
+            if(RigRefs.IsXR){if(RigRefs.LeftHand!=null)left=Nearest(RigRefs.LeftHand.position);if(RigRefs.RightHand!=null)right=Nearest(RigRefs.RightHand.position);}
+            foreach(var h in All)
+            {
+                float size=h==left||h==right||Held.Contains(h)?Size*1.7f:Size;
+                if(Mathf.Abs(h.transform.localScale.x-size)>1e-6f)h.transform.localScale=Vector3.one*size;
+            }
+        }
+        public static double CoarseStep(string unit)=>unit=="in"?1d/16:unit=="cm"?.1:unit=="m"?.001:1;
+        public static double FineStep(string unit)=>unit=="in"?1d/64:unit=="cm"?.01:unit=="m"?.0001:.1;
+        static string StepText(double step,string unit)=>unit=="in"?(step<.03?"1/64":"1/16")+" in":step.ToString("0.####",System.Globalization.CultureInfo.InvariantCulture)+" "+unit;
+
+        // Trigger ray (or near trigger) drag: the same behaviour with the ray's point on a plane facing the user.
         public void OnDragStart(Vector3 point)
         {
-            WorkspaceHistory.Record(); Dragging=true; _value=_parameter.value;
-            DimensionInput.Focus(_model,_parameter.name);
-            _start=PointerManager.NearDragging && RigRefs.RightHand!=null ? RigRefs.RightHand.position : point;
-            _normal=RigRefs.Head!=null ? RigRefs.Head.forward : Vector3.forward;
-            AppStatus.Set("Push/pull "+_parameter.label+" in the part's own frame");
+            _hand=null;_ray=true;_controller=OVRInput.Controller.RTouch;
+            _pointer=PointerManager.NearDragging&&RigRefs.RightHand!=null?RigRefs.RightHand.position:transform.position;
+            _plane=new Plane(RigRefs.Head!=null?RigRefs.Head.forward:Vector3.forward,transform.position);
+            Begin();
         }
         public void OnDrag(Vector3 point,Ray ray)
         {
-            if(_model==null) return;
-            if(PointerManager.NearDragging && RigRefs.RightHand!=null) point=RigRefs.RightHand.position;
-            else { var plane=new Plane(_normal,_start); if(plane.Raycast(ray,out float distance)) point=ray.GetPoint(distance); }
-            ApplyWorldDisplacement(point-_start);
+            if(PointerManager.NearDragging&&RigRefs.RightHand!=null)_pointer=RigRefs.RightHand.position;
+            else if(_plane.Raycast(ray,out float t))_pointer=ray.GetPoint(t);
         }
-        public void ApplyWorldDisplacement(Vector3 displacement)
-        {
-            var delta=_model.transform.InverseTransformVector(displacement);
-            double unit=UnitsUtil.ToMeters(1,_parameter.unit);
-            _model.SetParameter(_parameter.name,_value+Vector3.Dot(delta,_axis)/unit*_gain);
-        }
-        public void OnDragEnd() { Dragging=false; }
-        void OnDisable() { Dragging=false; }
+        public void OnDragEnd(){_ray=false;if(Held.Remove(this))Rebase();}
+        /// <summary>Validation hook: take this grip at a world point, move it there, and step once.</summary>
+        public void DragTo(Vector3 from,Vector3 to){OnDragStart(from);_pointer=from;Rebase();_pointer=to;Step();OnDragEnd();}
     }
 }

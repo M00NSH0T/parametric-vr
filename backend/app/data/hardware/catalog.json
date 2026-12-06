@@ -33,7 +33,12 @@
       "seconds_per_60deg": 0.1,
       "frame": "glb_mm",
       "note": "Output shaft located from the supplier mesh (glTF frame, mm, Y up). Speed/torque are typical assumed values for this motor class, not supplier-verified; check the product page."
-    }
+    },
+    "color": [
+      0.14,
+      0.14,
+      0.15
+    ]
   },
   {
     "id": "adafruit-2201",
@@ -69,7 +74,12 @@
       "seconds_per_60deg": 0.1,
       "frame": "glb_mm",
       "note": "Output shaft located from the supplier mesh (glTF frame, mm, Y up). Speed/torque are typical assumed values for this motor class, not supplier-verified; check the product page."
-    }
+    },
+    "color": [
+      0.15,
+      0.35,
+      0.8
+    ]
   },
   {
     "id": "adafruit-3777",
@@ -104,7 +114,12 @@
       "stall_torque_nm": 0.08,
       "frame": "glb_mm",
       "note": "Output shaft located from the supplier mesh (glTF frame, mm, Y up). Speed/torque are typical assumed values for this motor class, not supplier-verified; check the product page."
-    }
+    },
+    "color": [
+      0.95,
+      0.75,
+      0.12
+    ]
   },
   {
     "id": "adafruit-3802",
@@ -139,7 +154,12 @@
       "stall_torque_nm": 0.1,
       "frame": "glb_mm",
       "note": "Output shaft located from the supplier mesh (glTF frame, mm, Y up). Speed/torque are typical assumed values for this motor class, not supplier-verified; check the product page."
-    }
+    },
+    "color": [
+      0.55,
+      0.56,
+      0.58
+    ]
   },
   {
     "id": "adafruit-3382",
@@ -155,7 +175,12 @@
       53.34000015258789
     ],
     "height_mm": 14.499999642372131,
-    "sha256": "fb429f0bbca35d66279e72df9c01f2e19506134e6e00188eaf62923e0d8a110f"
+    "sha256": "fb429f0bbca35d66279e72df9c01f2e19506134e6e00188eaf62923e0d8a110f",
+    "color": [
+      0.18,
+      0.18,
+      0.2
+    ]
   },
   {
     "id": "adafruit-3405",
@@ -171,7 +196,12 @@
       22.860000610351562
     ],
     "height_mm": 6.369999885559082,
-    "sha256": "2572ed9c80544da9cd842173e336d28c70930f137ea79d3630d37c5bf2be7cab"
+    "sha256": "2572ed9c80544da9cd842173e336d28c70930f137ea79d3630d37c5bf2be7cab",
+    "color": [
+      0.18,
+      0.18,
+      0.2
+    ]
   },
   {
     "id": "adafruit-815",
@@ -187,7 +217,12 @@
       25.40000057220459
     ],
     "height_mm": 12.100000143051147,
-    "sha256": "1ad7a11923b4c7656264837491fe6964f4377ec674cf9c0437bbadb3b9f59541"
+    "sha256": "1ad7a11923b4c7656264837491fe6964f4377ec674cf9c0437bbadb3b9f59541",
+    "color": [
+      0.18,
+      0.18,
+      0.2
+    ]
   },
   {
     "id": "adafruit-5945",
@@ -203,7 +238,29 @@
       20.31999921798706
     ],
     "height_mm": 7.434829235076904,
-    "sha256": "4d4c5e6a51d37ebe33c06ab6747059b6ec231857f296896e6353a3fc1ea5c392"
+    "sha256": "4d4c5e6a51d37ebe33c06ab6747059b6ec231857f296896e6353a3fc1ea5c392",
+    "output": {
+      "type": "camera",
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        8.92,
+        7.43,
+        0.1
+      ],
+      "shaft_diameter_mm": 0,
+      "hfov_deg": 62,
+      "frame": "glb_mm",
+      "note": "Lens located from the supplier mesh (tallest feature, a ~6 mm barrel looking along +Y of the board). The 62 degree horizontal field of view is an assumed typical value for OV5640 modules, not supplier-verified; check the product page."
+    },
+    "color": [
+      0.18,
+      0.18,
+      0.2
+    ]
   },
   {
     "id": "adafruit-4754",
@@ -219,7 +276,12 @@
       22.860000610351562
     ],
     "height_mm": 4.53000020980835,
-    "sha256": "cd0ebf05c413b908acb0a405aa2197ae9329f91d76f3cba7117a1b5d2cb4bc20"
+    "sha256": "cd0ebf05c413b908acb0a405aa2197ae9329f91d76f3cba7117a1b5d2cb4bc20",
+    "color": [
+      0.18,
+      0.18,
+      0.2
+    ]
   },
   {
     "id": "adafruit-5396",
@@ -235,7 +297,12 @@
       17.780000686645508
     ],
     "height_mm": 4.53000020980835,
-    "sha256": "7577fb25c047835acd3af6dce7bcd166172237db6cdbfb0e8e9338824b19e067"
+    "sha256": "7577fb25c047835acd3af6dce7bcd166172237db6cdbfb0e8e9338824b19e067",
+    "color": [
+      0.18,
+      0.18,
+      0.2
+    ]
   },
   {
     "id": "raspberrypi-cm5",
@@ -251,7 +318,12 @@
       40.0
     ],
     "height_mm": 4.620999813079834,
-    "sha256": "6adc64e5f69b2799b65d56c94b3543bad136fa4191cadaba0aa0e49fa345598f"
+    "sha256": "6adc64e5f69b2799b65d56c94b3543bad136fa4191cadaba0aa0e49fa345598f",
+    "color": [
+      0.16,
+      0.55,
+      0.3
+    ]
   },
   {
     "id": "arduino-uno-r3-pcb",
@@ -289,6 +361,11 @@
         3.2
       ]
     ],
-    "sha256": "599de43d9f8a0e1474564f75c732b474fee696529cf7f0cb38ab2511b51261f3"
+    "sha256": "599de43d9f8a0e1474564f75c732b474fee696529cf7f0cb38ab2511b51261f3",
+    "color": [
+      0,
+      0.53,
+      0.58
+    ]
   }
 ]

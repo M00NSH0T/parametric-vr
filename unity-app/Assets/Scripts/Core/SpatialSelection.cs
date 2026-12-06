@@ -21,6 +21,15 @@ namespace ParametricVR.Core
             else if(!Selection.Add(model)&&toggle)Selection.Remove(model);
         }
         public static bool Contains(ParametricModel model)=>Selection.Contains(model);
+        /// <summary>Selects every part like the selected one (same library part and sizes, or same template and values) for moving or grouping together.</summary>
+        public static void SelectSimilar()
+        {
+            var selected=ParametricModel.Selected;if(selected==null){AppStatus.Set("Select a part first");return;}
+            string Key(ParametricModel m)=>(string.IsNullOrEmpty(m.LibraryKind)?m.TemplateId+"|"+m.HardwareId:m.LibraryKind)+"|"+string.Join(",",m.Params.parameters.Where(p=>!p.name.StartsWith("op")).Select(p=>p.name+"="+p.value.ToString("0.###")));
+            string key=Key(selected);var similar=Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).Where(m=>Key(m)==key).ToArray();
+            Multi=true;Selection.Clear();foreach(var m in similar)Selection.Add(m);selected.Select();
+            AppStatus.Set(similar.Length+" matching part"+(similar.Length==1?"":"s")+" selected · Group to move them together");
+        }
         public static ParametricModel[] Members(ParametricModel model)
         {
             if(!string.IsNullOrEmpty(model.GroupId))return Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).Where(m=>m.GroupId==model.GroupId).ToArray();
