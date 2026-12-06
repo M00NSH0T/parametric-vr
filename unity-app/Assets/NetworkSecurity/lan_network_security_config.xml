@@ -1,12 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- The Athena development backend uses HTTP on a user-configured LAN IP.
-     Change this policy together with transport settings for an HTTPS deployment. -->
+<!-- Development policy. The Athena backend speaks plain HTTP on a LAN address the
+     user can change in the headset (Files > Backend URL, saved to server.txt).
+     Android cannot whitelist an IP range, and a fixed list silently blocked any
+     DHCP-assigned address it did not name, so cleartext is permitted here.
+     The app sends no API keys: provider credentials stay on the backend.
+     Restore cleartextTrafficPermitted="false" together with an HTTPS backend
+     before any distribution beyond the owner's own headset. -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
-    <domain-config cleartextTrafficPermitted="true">
-        <domain includeSubdomains="false">192.168.1.236</domain>
-        <domain includeSubdomains="false">192.168.1.100</domain>
-        <domain includeSubdomains="false">127.0.0.1</domain>
-        <domain includeSubdomains="false">localhost</domain>
-    </domain-config>
+    <base-config cleartextTrafficPermitted="true" />
 </network-security-config>

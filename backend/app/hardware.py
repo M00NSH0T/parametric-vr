@@ -41,7 +41,8 @@ def import_hardware(part_id: str):
     if not path.is_file():
         raise HTTPException(503, "This supplier model is not installed")
     return dict(name=entry["name"], hardware_id=entry["id"], glb_b64=base64.b64encode(path.read_bytes()).decode(),
-                provenance=entry["source_url"], supplier_url=entry["supplier_url"], scale_verified=True)
+                provenance=entry["source_url"], supplier_url=entry["supplier_url"], scale_verified=True,
+                output=entry.get("output"))
 
 
 class MountRequest(BaseModel):

@@ -59,6 +59,7 @@ namespace ParametricVR.UI
             PanelDock.CloseAll();
             DirectEditHandles.Enabled=tool==WorkshopTool.PushPull;
             if(tool!=WorkshopTool.Mate)AssemblySystem.PickingMate=false;
+            CadToolsPanel.Instance?.CancelPlace();
             switch(tool)
             {
                 case WorkshopTool.Mate:AssemblySystem.BeginMate();break;

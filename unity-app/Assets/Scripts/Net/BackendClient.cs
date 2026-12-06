@@ -18,7 +18,7 @@ namespace ParametricVR.Net
     {
         public static BackendClient Instance { get; private set; }
 
-        public string baseUrl = "http://192.168.1.100:8000";
+        public string baseUrl = "http://192.168.1.236:8001";
 
         void Awake() => Instance = this;
 
@@ -61,9 +61,16 @@ namespace ParametricVR.Net
             yield return SpawnRemoteModel(resp);
         }
 
-        public IEnumerator SpawnRemoteModel(ModelResponse resp)
+        public IEnumerator SpawnRemoteModel(ModelResponse resp, Action<ParametricModel> created = null)
         {
-            var glb = Convert.FromBase64String(resp.glb_b64);
+            byte[] glb = null;
+            try { glb = Convert.FromBase64String(resp?.glb_b64 ?? ""); }
+            catch (FormatException) { glb = null; }
+            if (glb == null || glb.Length == 0)
+            {
+                AppStatus.Set("Backend response had no model data");
+                yield break;
+            }
             var task = LoadGltf(glb);
             yield return WaitForTask(task);
 
@@ -73,15 +80,15 @@ namespace ParametricVR.Net
                 yield break;
             }
 
-            var head = RigRefs.Head;
-            var pos = head != null
-                ? head.position + Vector3.ProjectOnPlane(head.forward, Vector3.up).normalized * 0.8f
-                : new Vector3(0, 1.1f, 0.8f);
-            pos.y = Mathf.Max(0.9f, pos.y - 0.3f);
+            // Same clear-spot search as local parts, so new parts never stack.
+            var pos = WorkspaceState.SpawnPoint();
 
-            ParametricModel.CreateRemote(resp.model_id, resp.name, ToParameterSet(resp),
+            var model = ParametricModel.CreateRemote(resp.model_id, resp.name, ToParameterSet(resp),
                 task.Result, pos);
-            AppStatus.Set($"Created: {resp.name}");
+            if (model == null) yield break; // CreateRemote reported the reason
+            if (resp.density_kg_m3 > 0) model.DensityKgM3 = resp.density_kg_m3;
+            AppStatus.Set(string.IsNullOrEmpty(resp.notes) ? $"Created: {resp.name}" : $"Created: {resp.name} · {resp.notes}");
+            created?.Invoke(model);
         }
 
         public IEnumerator ReplaceLocalWithCad(ParametricModel previous,ModelResponse response,int revision)
@@ -93,9 +100,10 @@ namespace ParametricVR.Net
             try
             {
                 var model=ParametricModel.CreateRemote(response.model_id,response.name,ToParameterSet(response),task.Result,previous.transform.position);
+                if(model==null)yield break; // keep the local part; CreateRemote reported why
                 model.transform.rotation=previous.transform.rotation;model.InstanceId=previous.InstanceId;model.GroupId=previous.GroupId;
                 model.IsLocked=previous.IsLocked;model.ComponentRole=previous.ComponentRole;model.JointAxis=previous.JointAxis;model.JointPivot=previous.JointPivot;
-                model.HardwareId=previous.HardwareId;model.Provenance=previous.Provenance;model.ScaleCalibrated=previous.ScaleCalibrated;model.DensityKgM3=previous.DensityKgM3;
+                model.HardwareId=previous.HardwareId;model.Provenance=previous.Provenance;model.ScaleCalibrated=previous.ScaleCalibrated;model.DensityKgM3=previous.DensityKgM3;model.CollisionShape=previous.CollisionShape;
                 previous.gameObject.SetActive(false);Destroy(previous.gameObject);
                 AppStatus.Set("Exact CAD solid ready — parameter edits and STEP export enabled");
             }
@@ -104,39 +112,72 @@ namespace ParametricVR.Net
 
         // ---------- parametric regeneration ----------
 
-        public IEnumerator RegenerateModel(ParametricModel model, int revision)
+        /// <summary>
+        /// Rebuild a backend model at the given revision. <paramref name="done"/> receives
+        /// (succeeded, retryable): connection and 5xx failures are retryable; 4xx
+        /// (invalid dimensions, unknown model) are not.
+        /// </summary>
+        public IEnumerator RegenerateModel(ParametricModel model, int revision, Action<bool, bool> done = null)
         {
             var values = new StringBuilder("{");
             bool first = true;
             foreach (var p in model.Params.parameters)
             {
                 if (!first) values.Append(',');
-                values.Append($"\"{p.name}\":{p.value.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+                values.Append($"\"{EscapeJson(p.name)}\":{p.value.ToString("R", System.Globalization.CultureInfo.InvariantCulture)}");
                 first = false;
             }
             values.Append('}');
             string body = $"{{\"values\":{values}}}";
 
-            using var req = Post($"{baseUrl}/models/{model.RemoteId}/regenerate", body);
+            using var req = Post($"{baseUrl}/models/{UnityWebRequest.EscapeURL(model.RemoteId)}/regenerate", body);
             req.timeout = 120;
             yield return req.SendWebRequest();
 
             if (req.result != UnityWebRequest.Result.Success)
             {
-                AppStatus.Set($"Regen failed: {req.error}");
+                bool retryable = req.result == UnityWebRequest.Result.ConnectionError || req.responseCode >= 500;
+                AppStatus.Set($"{model.DisplayName} not rebuilt: {ReadError(req)}" + (retryable ? " — retrying" : ""));
+                done?.Invoke(false, retryable);
                 yield break;
             }
 
-            var resp = JsonUtility.FromJson<ModelResponse>(req.downloadHandler.text);
-            var glb = Convert.FromBase64String(resp.glb_b64);
+            ModelResponse resp = null;
+            byte[] glb = null;
+            try
+            {
+                resp = JsonUtility.FromJson<ModelResponse>(req.downloadHandler.text);
+                if (resp != null && !string.IsNullOrEmpty(resp.glb_b64)) glb = Convert.FromBase64String(resp.glb_b64);
+            }
+            catch (Exception e) when (e is ArgumentException || e is FormatException) { glb = null; }
+            if (glb == null)
+            {
+                AppStatus.Set($"{model.DisplayName} not rebuilt: malformed backend response");
+                done?.Invoke(false, false);
+                yield break;
+            }
+
             var task = LoadGltf(glb);
             yield return WaitForTask(task);
-            if (task.Result != null && model != null)
+            if (model == null)
             {
-                model.AcceptRemote(task.Result, revision);
-                if (model.IsCurrent) AppStatus.Set($"Updated {model.DisplayName}");
+                if (task.Result != null) Destroy(task.Result);
+                done?.Invoke(false, false);
+                yield break;
             }
+            if (task.Result == null)
+            {
+                AppStatus.Set($"{model.DisplayName} rebuilt but the preview could not be loaded");
+                done?.Invoke(false, true);
+                yield break;
+            }
+            bool accepted = model.AcceptRemote(task.Result, revision);
+            if (accepted && model.IsCurrent) AppStatus.Set($"Updated {model.DisplayName}");
+            done?.Invoke(accepted, false);
         }
+
+        static string EscapeJson(string value) =>
+            (value ?? "").Replace("\\", "\\\\").Replace("\"", "\\\"");
 
         // ---------- transcription ----------
 
@@ -175,6 +216,9 @@ namespace ParametricVR.Net
 
         // ---------- helpers ----------
 
+        /// <summary>Human-readable failure: the backend's JSON "detail" when present.</summary>
+        public static string ErrorText(UnityWebRequest req) => ReadError(req);
+
         static string ReadError(UnityWebRequest req)
         {
             string body = req.downloadHandler?.text;
@@ -211,26 +255,8 @@ namespace ParametricVR.Net
             return req;
         }
 
-        public static async Task<GameObject> LoadGltf(byte[] glb)
-        {
-            try
-            {
-                var gltf = new GltfImport();
-                if (!await gltf.LoadGltfBinary(glb)) return null;
-                var root = new GameObject("gltf");
-                if (!await gltf.InstantiateMainSceneAsync(root.transform))
-                {
-                    UnityEngine.Object.Destroy(root);
-                    return null;
-                }
-                return root;
-            }
-            catch (Exception e)
-            {
-                Debug.LogException(e);
-                return null;
-            }
-        }
+        /// <summary>Load a GLB into a hierarchy that frees its glTFast assets when destroyed.</summary>
+        public static Task<GameObject> LoadGltf(byte[] glb) => IO.GltfLoading.FromBinary(glb);
 
         static IEnumerator WaitForTask(Task task)
         {
@@ -260,5 +286,8 @@ namespace ParametricVR.Net
         public string name;
         public System.Collections.Generic.List<ParameterDef> parameters;
         public string glb_b64;
+        /// <summary>Optional (library components): physics density giving the real part's mass, and assumptions to show.</summary>
+        public float density_kg_m3;
+        public string notes;
     }
 }

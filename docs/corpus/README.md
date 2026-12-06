@@ -10,6 +10,8 @@ Project knowledge captured on 2026-12-04 from the available **Test VR App Setup*
 | [Implementation and validation](IMPLEMENTATION_STATUS.md) | Integrated feature coverage, fidelity limits, tests, external checks and added API contracts |
 | [Workbench guide](WORKBENCH_GUIDE.md) | Start/connect, controller workflow, robotics, analysis, camera acquisition and provider setup |
 | [XR session report, 2026-12-05](XR_SESSION_2026-12-05.md) | Live simulator setup, controller evidence, fixes and remaining failures |
+| [Code review fixes, 2026-12-05](REVIEW_FIXES_2026-12-05.md) | Whole-codebase review: backend/Unity fixes, live simulator checks, editor crashes and unverified items |
+| [Engineering benchmarks](ENGINEERING_BENCHMARKS.md) | FEA/CFD/physics reference problems, before/after numbers, tolerances and remaining gaps |
 | [Repository README](../../README.md) | Existing setup, usage, and simulation instructions |
 
 Treat implementation evidence and product approval separately. A feature can exist in code without being an approved requirement or having passed a headset test. Update this corpus when the owner confirms requirements or when implementation and validation change.

@@ -13,17 +13,21 @@ namespace ParametricVR.UI
     [Serializable] public class BoundaryPlane {public float[] point,normal;}
     [Serializable] public class EngineeringRequest
     {
-        public string kind;public MeshData mesh;public int revision,resolution=8;
-        public double young_pa=3e9;public float poisson=.35f;
+        // resolution 0 = automatic grid (finest within the server's time budget).
+        public string kind;public MeshData mesh;public int revision,resolution;
+        // A named material sends null E / Poisson (omitted) so the server uses the material's values.
+        public double? young_pa=3e9;public float? poisson=.35f;public string material;
         public float[] force_n={0,-1,0};public BoundaryPlane support,load;
-        public float density_kg_m3=1.225f,viscosity_m2_s=.000015f,speed_m_s=.02f;public int iterations=400;
+        public float density_kg_m3=1.225f,viscosity_m2_s=.000015f,speed_m_s=.02f;public int iterations=1000;
     }
     [Serializable] public class EngineeringResult
     {
-        public string kind,method,scalar_unit,limitations;
-        public float[] positions,scalars,stress,strain,nodes,displacements,vectors,pressure_pa,reaction_n;
-        public float max_stress_pa,max_displacement_m,relative_residual,relative_change,mesh_spacing_m;
-        public bool converged;public int revision,iterations;
+        public string kind,method,scalar_unit,limitations,material;
+        public string[] warnings;
+        public float[] positions,scalars,stress,strain,nodes,displacements,vectors,pressure_pa,reaction_n,force_n;
+        public float max_stress_pa,peak_stress_at_support_pa,safety_factor,yield_pa,max_displacement_m,relative_residual,relative_change,mesh_spacing_m,volume_error;
+        public float drag_n,drag_coefficient,blockage,frontal_area_m2;
+        public bool converged,auto_resolution;public int revision,iterations,resolution,cells_across_thinnest;
     }
     [Serializable] public class EngineeringJob {public string job_id,status,error;public EngineeringResult result;}
     [Serializable] class SavedAnalysis {public string model_id,name,job_id;public EngineeringRequest configuration;public EngineeringResult result;}
@@ -49,8 +53,8 @@ namespace ParametricVR.UI
             UI3D.Label(_content.transform,new Vector3(-.20f,.245f,-.003f),"Engineering previews",9);
             Button(-.105f,.19f,"Pick support",()=>{_picking=1;AppStatus.Set("Select a surface to fix in the FEA model");});
             Button(.105f,.19f,"Pick load face",()=>{_picking=2;AppStatus.Set("Select the surface carrying the FEA force");});
-            Button(-.105f,.14f,"Material",()=>{_settings.young_pa=_settings.young_pa<1e10?200e9:3e9;_settings.poisson=_settings.young_pa<1e10?.35f:.3f;Refresh();});
-            Button(.105f,.14f,"Grid +",()=>{_settings.resolution=_settings.resolution>=16?4:_settings.resolution+2;Refresh();});
+            Button(-.105f,.14f,"Material",CycleMaterial);
+            Button(.105f,.14f,"Grid",()=>{int i=Array.IndexOf(Grids,_settings.resolution);_settings.resolution=Grids[(i+1)%Grids.Length];Refresh();});
             Button(-.105f,.09f,"Force N",()=>SpatialKeyboard.Open("Local force X,Y,Z in N",string.Join(",",Array.ConvertAll(_settings.force_n,v=>v.ToString(System.Globalization.CultureInfo.InvariantCulture))),text=>
             {
                 var parts=text.Split(',');var values=new float[3];
@@ -61,17 +65,34 @@ namespace ParametricVR.UI
             Button(.105f,.09f,"Force axis",()=>{var f=_settings.force_n;_settings.force_n=new[]{f[2],f[0],f[1]};Refresh();});
             Button(-.105f,.04f,"Run stress/strain",()=>Run("fea"));Button(.105f,.04f,"Run fluid flow",()=>Run("cfd"));
             Button(-.105f,-.01f,"Flow speed x2",()=>{_settings.speed_m_s=_settings.speed_m_s>=.32f?.01f:_settings.speed_m_s*2;Refresh();});
-            Button(.105f,-.01f,"Air / viscous",()=>{bool air=_settings.density_kg_m3<2;_settings.density_kg_m3=air?1000:1.225f;_settings.viscosity_m2_s=air?.001f:.000015f;Refresh();});
+            // Water at 20 C: 998 kg/m3, kinematic viscosity 1.0e-6 m2/s (the old preset used the
+            // dynamic viscosity 1e-3 Pa s as if it were kinematic: a fluid 1000x too thick).
+            Button(.105f,-.01f,"Air / water",()=>{bool air=_settings.density_kg_m3<2;_settings.density_kg_m3=air?998:1.225f;_settings.viscosity_m2_s=air?1e-6f:.000015f;Refresh();});
             Button(-.105f,-.06f,"Clear boundaries",()=>{_support=_load=null;_owner=null;Refresh();});
             Button(.105f,-.06f,"Clear result",()=>{if(_overlay!=null)Destroy(_overlay);});
             Button(-.105f,-.11f,"Stress / strain",()=>{_strainView=!_strainView;if(_resultModel!=null&&_result!=null)RenderResult(_resultModel,_result);});
             Button(.105f,-.11f,"Probe field",()=>{_picking=3;AppStatus.Set("Select a point on the analyzed part to inspect its field");});
             Button(-.105f,-.16f,"Save analysis",SaveAnalysis);
-            Button(.105f,-.16f,"Iterations +",()=>{_settings.iterations=_settings.iterations>=2000?400:_settings.iterations+400;Refresh();});
+            Button(.105f,-.16f,"Iterations +",()=>{_settings.iterations=_settings.iterations>=4000?1000:_settings.iterations*2;Refresh();});
             _info=UI3D.Label(_content.transform,new Vector3(-.20f,-.23f,-.003f),"",6);Refresh();
             _content.SetActive(false);
         }
         static float Magnitude(float[] v)=>new Vector3(v[0],v[1],v[2]).magnitude;
+        static readonly int[] Grids={0,8,16,32,48};
+        // Mirrors backend analysis.MATERIALS (names must match); E for display only.
+        static readonly (string name,double young,double yield)[] Materials={
+            ("PLA",3.5e9,50e6),("PETG",2.1e9,48e6),("ABS",2.2e9,40e6),("Nylon PA12",1.7e9,45e6),
+            ("Aluminium 6061-T6",68.9e9,276e6),("Mild steel",200e9,250e6),("Stainless 304",193e9,215e6)};
+        int _material=-1;
+        void CycleMaterial()
+        {
+            _material=_material+1>=Materials.Length?-1:_material+1;
+            if(_material<0){_settings.material=null;_settings.young_pa=3e9;_settings.poisson=.35f;}
+            else{_settings.material=Materials[_material].name;_settings.young_pa=null;_settings.poisson=null;}
+            Refresh();
+        }
+        string MaterialText=>_material<0?"Generic plastic, E 3 GPa (no yield: no safety factor)":
+            $"{Materials[_material].name}, E {Materials[_material].young/1e9:0.#} GPa, yield {Materials[_material].yield/1e6:0} MPa";
         void Button(float x,float y,string text,Action action)=>UI3D.Button(_content.transform,new Vector3(x,y,-.004f),new Vector2(.195f,.039f),text,action);
         public void Toggle(){PanelDock.Toggle(_content);}
         public static void PickBoundary(ParametricModel model,Vector3 point,Vector3 normal)
@@ -87,9 +108,11 @@ namespace ParametricVR.UI
         void Refresh()
         {
             if(_info==null)return;
-            _info.text=$"E {_settings.young_pa/1e9:0.#} GPa | grid {_settings.resolution}\nForce ({_settings.force_n[0]:0.##}, {_settings.force_n[1]:0.##}, {_settings.force_n[2]:0.##}) N\n"+
-                $"Flow +local X {_settings.speed_m_s:0.###} m/s | {_settings.iterations} iterations\n"+(_support==null?"Default support: minimum local X":"Picked support")+"\n"+(_load==null?"Default load: maximum local X":"Picked load")+
-                "\nCoarse linear FEA / laminar external flow.\nRefine and validate before engineering use.";
+            string grid=_settings.resolution==0?"auto":_settings.resolution.ToString();
+            string fluid=_settings.density_kg_m3<2?"air":"water";
+            _info.text=$"{MaterialText}\nGrid {grid} | Force ({_settings.force_n[0]:0.##}, {_settings.force_n[1]:0.##}, {_settings.force_n[2]:0.##}) N\n"+
+                $"Flow +local X {_settings.speed_m_s:0.###} m/s {fluid} | up to {_settings.iterations} steps\n"+(_support==null?"Default support: minimum local X":"Picked support")+"\n"+(_load==null?"Default load: maximum local X":"Picked load")+
+                "\nLinear-elastic voxel FEA / laminar voxel flow.\nPreview: validate before engineering use.";
         }
         void Run(string kind)
         {
@@ -170,10 +193,15 @@ namespace ParametricVR.UI
             mesh.RecalculateBounds();
             _overlay.AddComponent<MeshFilter>().sharedMesh=mesh;
             _overlay.AddComponent<MeshRenderer>().sharedMaterial=new Material(Shader.Find("Sprites/Default"));
-            string summary=result.kind=="fea"?$"Max von Mises {result.max_stress_pa:0.###E+0} Pa; displacement {result.max_displacement_m*1000:0.####} mm; residual {result.relative_residual:0.##E+0}":
-                $"Flow: {(result.converged?"converged":"not converged")}; {result.iterations} iterations; change {result.relative_change:0.###}";
+            string summary=result.kind=="fea"?
+                $"Max von Mises {result.max_stress_pa/1e6:0.##} MPa (clamped face {result.peak_stress_at_support_pa/1e6:0.##}); displacement {result.max_displacement_m*1000:0.####} mm"+
+                    (result.safety_factor>0?$"; safety factor {result.safety_factor:0.##} vs yield ({result.material})":""):
+                $"Drag {result.drag_n:0.###E+0} N, Cd {result.drag_coefficient:0.##} (frontal {result.frontal_area_m2*1e4:0.##} cm2, blockage {result.blockage*100:0} %); "+
+                    $"{(result.converged?"settled":"not settled")} after {result.iterations} steps";
             string unit=result.kind=="fea"&&_strainView?"strain (unitless)":result.scalar_unit;
-            _info.text=Wrap(summary,48)+"\nBlue 0 → red "+max.ToString("0.###E+0")+" "+unit+"\nGrid "+result.mesh_spacing_m.ToString("0.####")+" m\n"+Wrap(result.limitations,48);
+            string warnings=result.warnings!=null&&result.warnings.Length>0?"\n! "+Wrap(string.Join(" ",result.warnings),48):"";
+            string grid=$"Grid {(result.auto_resolution?"auto ":"")}{result.resolution} ({result.mesh_spacing_m*1000:0.##} mm cells)";
+            _info.text=Wrap(summary,48)+warnings+"\nBlue 0 → red "+max.ToString("0.###E+0")+" "+unit+"\n"+grid+"\n"+Wrap(result.limitations,48);
             AppStatus.Set(summary);
         }
         static Vector3 Sample(EngineeringResult r,int i)=>new Vector3(r.positions[i*3],r.positions[i*3+1],r.positions[i*3+2]);

@@ -32,6 +32,10 @@ namespace ParametricVR.Parametric
         public Vector3 JointPivot;
         public string GroupId="";
         public float DensityKgM3=1250;
+        /// <summary>Physics contact shape: "auto" (convex for round parts, voxels otherwise), "convex" or "voxel".</summary>
+        public string CollisionShape="auto";
+        /// <summary>Library motor/servo output data (assumed ratings; 0 = unknown).</summary>
+        public float RatedRpm,RatedTorqueNm,ShaftDiameterMm;public string OutputType;
         public bool ScaleCalibrated;
         bool _regenRequested;
 
@@ -41,6 +45,9 @@ namespace ParametricVR.Parametric
         MeshFilter _meshFilter;
         MeshCollider _collider;
         Coroutine _remoteRegen;
+        // Meshes this model created (generated, combined, imported or rescaled) and
+        // must destroy when replaced; glTF visual assets are freed by GltfAssetOwner.
+        Mesh _ownedVisual, _ownedCollider;
         static Material _sharedMaterial;
 
         public static ParametricModel Selected { get; private set; }
@@ -89,9 +96,9 @@ namespace ParametricVR.Parametric
             go.transform.position = position;
             var model = go.AddComponent<ParametricModel>();
             model._localGenerator = gen;
-            model.TemplateId = templateId;
+            model.TemplateId = gen.TemplateId; // canonical id; lookups are case-insensitive
             model.ScaleCalibrated=true;
-            model.DisplayName = templateId.Replace('_', ' ');
+            model.DisplayName = gen.TemplateId.Replace('_', ' ');
             model.Params = gen.CreateDefaultParameters();
             model.RegenerateLocal();
             model.Select();
@@ -111,7 +118,14 @@ namespace ParametricVR.Parametric
             model.RemoteId = remoteId;
             model.DisplayName = displayName;
             model.Params = parameters ?? new ParameterSet();
-            model.AdoptGltf(loadedGltfRoot);
+            if (!model.AdoptGltf(loadedGltfRoot))
+            {
+                // No usable geometry: never leave an empty part that breaks undo/export.
+                go.SetActive(false);
+                Destroy(go);
+                AppStatus.Set($"{displayName}: backend returned no displayable geometry");
+                return null;
+            }
             model.Select();
             return model;
         }
@@ -127,8 +141,7 @@ namespace ParametricVR.Parametric
             if(TemplateId=="spur_gear"&&name=="teeth")value=Math.Round(value);
             if (Math.Abs(value - p.value) < 1e-10) return;
             p.value = value;
-            if(TemplateId=="tube")Params.Get("inner_diameter").value=Math.Min(Params.Get("inner_diameter").value,Params.Get("outer_diameter").value-1);
-            if(TemplateId=="spur_gear")Params.Get("bore_diameter").value=Math.Min(Params.Get("bore_diameter").value,Params.Get("module").value*(Params.Get("teeth").value-2.5)-.5);
+            ApplyTemplateConstraints();
             Revision++;
             Interaction.AssemblySystem.Invalidate(this);
 
@@ -142,6 +155,36 @@ namespace ParametricVR.Parametric
             }
         }
 
+        /// <summary>
+        /// Keep dependent dimensions inside what both the on-device mesh and the
+        /// backend exact solid accept (mirrors backend/app/local_cad.py), so the
+        /// value shown is the value built and "Exact solid" does not reject it.
+        /// </summary>
+        void ApplyTemplateConstraints()
+        {
+            void Limit(string name, double max)
+            {
+                var item = Params.Get(name);
+                if (item != null) item.value = Math.Max(item.min, Math.Min(item.value, max));
+            }
+            double V(string name) => Params.Get(name)?.value ?? 0;
+            switch (TemplateId)
+            {
+                case "tube":
+                    Limit("inner_diameter", V("outer_diameter") - 1);
+                    break;
+                case "spur_gear":
+                    Limit("bore_diameter", V("module") * (V("teeth") - 2.5) - .5);
+                    break;
+                case "wine_glass":
+                    double foot = Math.Max(3, V("total_height") * .02);
+                    Limit("stem_height", V("total_height") - foot - 20.1);
+                    Limit("stem_diameter", Math.Min(V("base_diameter") * .96 / 1.6, V("bowl_diameter") * .85 / 2.2) - .1);
+                    Limit("wall_thickness", Math.Min(V("rim_diameter"), V("bowl_diameter")) / 2 - 1.1);
+                    break;
+            }
+        }
+
         public void RequestRegeneration()
         {
             if (!IsRemote) { RegenerateLocal(); return; }
@@ -152,16 +195,34 @@ namespace ParametricVR.Parametric
         void RegenerateLocal()
         {
             if (_localGenerator == null) return;
-            var oldMesh=_meshFilter.sharedMesh;
             var mesh = _localGenerator.Generate(Params);
-            _meshFilter.sharedMesh = mesh;
-            _collider.sharedMesh = mesh;
-            if(oldMesh!=null&&oldMesh!=mesh)Destroy(oldMesh);
+            SetGeometry(mesh, mesh);
             Regenerated?.Invoke();
         }
 
+        /// <summary>Swap displayed/collision meshes, destroying owned meshes no longer used.</summary>
+        void SetGeometry(Mesh visual, Mesh collider)
+        {
+            var oldVisual = _ownedVisual;
+            var oldCollider = _ownedCollider;
+            _meshFilter.sharedMesh = visual;
+            _collider.sharedMesh = collider;
+            _ownedVisual = visual;
+            _ownedCollider = collider;
+            DestroyIfReleased(oldVisual);
+            DestroyIfReleased(oldCollider);
+        }
+
+        void DestroyIfReleased(Mesh mesh)
+        {
+            if (mesh != null && mesh != _ownedVisual && mesh != _ownedCollider) Destroy(mesh);
+        }
+
+        static readonly float[] RetryDelays = { 1f, 3f, 8f };
+
         IEnumerator DebouncedRemoteRegen()
         {
+            int failures = 0;
             while (_regenRequested)
             {
                 int revision = Revision;
@@ -171,16 +232,26 @@ namespace ParametricVR.Parametric
                 var client = BackendClient.Instance;
                 if (client == null) break;
                 AppStatus.Set($"Regenerating {DisplayName}...");
-                yield return client.RegenerateModel(this, revision);
+                bool succeeded = false, retryable = false;
+                yield return client.RegenerateModel(this, revision, (ok, retry) => { succeeded = ok; retryable = retry; });
+                if (succeeded || revision != Revision) { failures = 0; continue; }
+                if (retryable && failures < RetryDelays.Length && !_regenRequested)
+                {
+                    // Transient (network/5xx): back off and try the same revision again.
+                    yield return new WaitForSeconds(RetryDelays[failures++]);
+                    _regenRequested = true;
+                }
             }
             _remoteRegen = null;
         }
 
-        public void AcceptRemote(GameObject root, int revision)
+        /// <summary>True when the result was for the current revision and had geometry.</summary>
+        public bool AcceptRemote(GameObject root, int revision)
         {
-            if (revision != Revision) { Destroy(root); return; }
-            AdoptGltf(root);
+            if (revision != Revision) { Destroy(root); return false; }
+            if (!AdoptGltf(root)) return false;
             SyncedRevision = revision;
+            return true;
         }
 
         public Mesh GeometryMesh()
@@ -204,30 +275,45 @@ namespace ParametricVR.Parametric
             model.JointPivot=snapshot.pivot;
             model.GroupId=snapshot.group;
             model.DensityKgM3=snapshot.density>0?snapshot.density:1250;model.ScaleCalibrated=snapshot.calibrated;
+            model.CollisionShape=string.IsNullOrEmpty(snapshot.collision)?"auto":snapshot.collision;
+            model.OutputType=snapshot.outputType;model.ShaftDiameterMm=snapshot.shaftMm;model.RatedRpm=snapshot.ratedRpm;model.RatedTorqueNm=snapshot.ratedTorque;
             model.Params = JsonUtility.FromJson<ParameterSet>(snapshot.parameters) ?? new ParameterSet();
             model._localGenerator = string.IsNullOrEmpty(snapshot.template) ? null : LocalTemplates.Create(snapshot.template);
+            if (model._localGenerator != null) model.TemplateId = model._localGenerator.TemplateId;
             if (model._localGenerator != null) model.RegenerateLocal();
             else model.SetImportedMesh(snapshot.mesh.ToMesh());
-            if (model.IsRemote) { model.Revision = 1; model.RequestRegeneration(); }
+            // The saved tessellation already matches the saved parameters, so a
+            // restored backend part is current: undo, load and export work offline.
+            // Only a part captured mid-rebuild asks the backend again.
+            if (model.IsRemote && snapshot.stale) { model.Revision = 1; model.RequestRegeneration(); }
             return model;
         }
 
+        /// <summary>Use a mesh this model now owns (fresh import, snapshot or segmentation result).</summary>
         public void SetImportedMesh(Mesh mesh)
         {
-            _meshFilter.sharedMesh = mesh; _collider.sharedMesh = mesh;
+            DestroyGltfVisuals(null);
+            SetGeometry(mesh, mesh);
             Regenerated?.Invoke();
         }
-        public void CalibrateHeight(float millimeters)
+        /// <param name="interrupting">False only for a part that is not yet in the
+        /// assembly (e.g. a fitted fabrication pickup), so a running physics
+        /// preview of other parts keeps going.</param>
+        public void CalibrateHeight(float millimeters, bool interrupting = true)
         {
             if(IsRemote||_localGenerator!=null){AppStatus.Set("Use CAD parameters to resize this model");return;}
             var source=GeometryMesh();if(source==null||source.bounds.size.y<.000001f)return;
             if(!float.IsFinite(millimeters)||millimeters<=0||millimeters>10000){AppStatus.Set("Enter a positive measured height up to 10000 mm");return;}
-            Interaction.AssemblySystem.StopSimulation();WorkspaceHistory.Record();
+            if(interrupting){Interaction.AssemblySystem.StopSimulation();WorkspaceHistory.Record();}
             float factor=millimeters*.001f/source.bounds.size.y;
             var mesh=Instantiate(source);var points=mesh.vertices;for(int i=0;i<points.Length;i++)points[i]*=factor;mesh.vertices=points;mesh.RecalculateBounds();
-            if(_meshFilter.sharedMesh!=null)_meshFilter.sharedMesh=mesh;
-            else foreach(Transform child in transform)child.localScale*=factor;
-            _collider.sharedMesh=mesh;JointPivot*=factor;Revision++;ScaleCalibrated=true;
+            if(_meshFilter.sharedMesh!=null)SetGeometry(mesh,mesh);
+            else
+            {
+                foreach(Transform child in transform)if(IsGltfVisual(child))child.localScale*=factor;
+                SetGeometry(null,mesh);
+            }
+            JointPivot*=factor;Revision++;ScaleCalibrated=true;
             Interaction.AssemblySystem.Invalidate(this);Regenerated?.Invoke();
             AppStatus.Set("Reference scaled to user-entered height "+millimeters.ToString("0.###")+" mm; affected mates cleared");
         }
@@ -242,32 +328,57 @@ namespace ParametricVR.Parametric
             }
         }
 
-        /// <summary>Replace visual children with a newly loaded glTF hierarchy.</summary>
-        public void AdoptGltf(GameObject gltfRoot)
+        /// <summary>
+        /// Replace the glTF visuals with a newly loaded hierarchy. Returns false (and
+        /// destroys <paramref name="gltfRoot"/>) when it carries no triangles, so callers
+        /// never keep a part without selectable/exportable geometry.
+        /// </summary>
+        public bool AdoptGltf(GameObject gltfRoot)
         {
-            for (int i = transform.childCount - 1; i >= 0; i--)
-                Destroy(transform.GetChild(i).gameObject);
-
-            if (gltfRoot != null)
+            if (gltfRoot == null) return false;
+            // Backend exports Z-up millimeter models converted to glTF (Y-up, meters).
+            // Combine child meshes into the collider so grabbing works.
+            var combined = CombineChildMeshes(gltfRoot);
+            if (combined == null || combined.vertexCount < 3 || combined.GetIndexCount(0) < 3)
             {
-                gltfRoot.transform.SetParent(transform, false);
-                // Backend exports Z-up millimeter models converted to glTF (Y-up, meters).
-                // Combine child meshes into the collider so grabbing works.
-                var combined = CombineChildMeshes(gltfRoot);
-                if (combined != null)
-                {
-                    _meshFilter.sharedMesh = null; // visuals come from children
-                    _collider.sharedMesh = combined;
-                }
+                if (combined != null) Destroy(combined);
+                Destroy(gltfRoot);
+                return false;
             }
+            DestroyGltfVisuals(gltfRoot);
+            gltfRoot.transform.SetParent(transform, false);
+            gltfRoot.transform.localPosition = Vector3.zero;
+            gltfRoot.transform.localRotation = Quaternion.identity;
+            gltfRoot.transform.localScale = Vector3.one;
+            SetGeometry(null, combined); // visuals come from the glTF children
             Regenerated?.Invoke();
+            return true;
         }
 
+        static bool IsGltfVisual(Transform child) =>
+            child.GetComponent<IO.GltfAssetOwner>() != null || child.name == "gltf";
+
+        /// <summary>Remove previous glTF visual roots only; other children (e.g. contact voxels) stay.</summary>
+        void DestroyGltfVisuals(GameObject keep)
+        {
+            for (int i = transform.childCount - 1; i >= 0; i--)
+            {
+                var child = transform.GetChild(i);
+                if (child.gameObject != keep && IsGltfVisual(child))
+                {
+                    child.gameObject.SetActive(false);
+                    Destroy(child.gameObject);
+                }
+            }
+        }
+
+        /// <summary>All triangles of a glTF hierarchy in the hierarchy root's local space.</summary>
         static Mesh CombineChildMeshes(GameObject root)
         {
             var filters = root.GetComponentsInChildren<MeshFilter>();
             if (filters.Length == 0) return null;
             var combine = new System.Collections.Generic.List<CombineInstance>();
+            var rootFromWorld = root.transform.worldToLocalMatrix;
             for (int i = 0; i < filters.Length; i++)
             {
                 var source=filters[i].sharedMesh;if(source==null)continue;
@@ -276,8 +387,9 @@ namespace ParametricVR.Parametric
                 // the first face of those solids in selection/export/physics.
                 for(int submesh=0;submesh<source.subMeshCount;submesh++)
                     combine.Add(new CombineInstance{mesh=source,subMeshIndex=submesh,
-                        transform=root.transform.worldToLocalMatrix*filters[i].transform.localToWorldMatrix});
+                        transform=rootFromWorld*filters[i].transform.localToWorldMatrix});
             }
+            if (combine.Count == 0) return null;
             var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
             mesh.CombineMeshes(combine.ToArray(), true, true);
             return mesh;
@@ -285,9 +397,11 @@ namespace ParametricVR.Parametric
 
         // ---------- selection ----------
 
-        public void Select()
+        /// <param name="toggle">True only for an explicit user touch: in multi-select it
+        /// removes an already selected part from the set.</param>
+        public void Select(bool toggle = false)
         {
-            SpatialSelection.Touch(this);
+            SpatialSelection.Touch(this, toggle);
             if (Selected == this) return;
             Selected = this;
             SelectionChanged?.Invoke(this);
@@ -302,6 +416,9 @@ namespace ParametricVR.Parametric
         void OnDestroy()
         {
             if (Selected == this) ClearSelection();
+            if (_ownedVisual != null) Destroy(_ownedVisual);
+            if (_ownedCollider != null && _ownedCollider != _ownedVisual) Destroy(_ownedCollider);
+            _ownedVisual = _ownedCollider = null;
         }
 
         /// <summary>World-space bounds of the rendered model.</summary>

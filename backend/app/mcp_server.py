@@ -51,8 +51,20 @@ async def cad_features(specification:FeatureModelRequest)->dict:
 
 
 @mcp.tool()
+async def cad_component(kind:Literal['wheel','propeller','brushless_motor','lipo_battery','fc_stack','crank_disk','connecting_rod','piston','cylinder_block'],values:dict[str,float]|None=None)->dict:
+    """Create an editable library component (exact CAD, mm) whose bores/pins/shafts are recognised by mates, with a physics density for a typical real mass
+    and notes (e.g. estimated propeller thrust). GET /components lists parameters. Import into Unity with workshop_import_model."""
+    out=await backend('POST','/components',dict(kind=kind,values=values or {}))
+    if isinstance(out,dict):out.pop('glb_b64',None)
+    return out
+
+
+@mcp.tool()
 async def cad_modify(model_id:str,feature:OperationRequest)->dict:
-    """Add mirror/linked symmetry, chamfer, fillet, taper or printable thread. Planes are CAD Z-up; new model ID retains editable source history."""
+    """Add mirror/linked symmetry, chamfer, fillet, taper, printable thread, or a face-placed hole / pocket (slot) / boss (pin) at feature.point_mm with outward feature.normal
+    (CAD frame, mm, Z-up; depth_mm 0 = through; count>1 = bolt circle of pattern_radius_mm; repeat N = copies around the vertical axis
+    through center_mm, e.g. 4 quad motor mounts; mirror_axes x/y/xy = mirror across x=cx / y=cy / both, e.g. four chassis corners).
+    New model ID retains editable source history."""
     if not model_id.isalnum():raise ValueError('Invalid model ID')
     return await backend('POST',f'/cad/models/{model_id}/operations',feature.model_dump())
 
@@ -132,9 +144,21 @@ def workshop_pose(model_id:str,position_m:Vector3,rotation_xyzw:Quaternion,runti
 
 
 @mcp.tool()
-def workshop_cad_feature(model_id:str,feature:OperationRequest,runtime_id:str='')->dict:
-    """Apply a CAD feature through Unity's native tools, converting supported local templates to solids. Plane labels use Unity Y-up axes."""
-    return runtime_control.enqueue('cad_feature',dict(model_id=model_id,feature=feature.model_dump()),runtime_id)
+def workshop_cad_feature(model_id:str,feature:OperationRequest,world_point_m:Vector3|None=None,world_normal:Vector3|None=None,runtime_id:str='')->dict:
+    """Apply a CAD feature through Unity's native tools, converting supported local templates to solids. Plane labels use Unity Y-up axes.
+    hole/pocket/boss are face-placed: give world_point_m + world_normal (a surface point and outward normal, Unity world, as from a controller pick),
+    or feature.point_mm + feature.normal in the part's CAD frame (mm, Z-up). depth_mm 0 = through all; count>1 makes a bolt circle of radius pattern_radius_mm around the point.
+    repeat N copies the feature around the part's vertical centre axis (quad/hex motor mounts); mirror_axes x (left-right), y (front-back) or xy (four corners).
+    With world_point_m the centre is the part's bounds centre; with point_mm give center_mm (CAD frame) or the CAD origin is used."""
+    if feature.operation in ('hole','pocket','boss') and (world_point_m is None)!=(world_normal is None):
+        raise ValueError('Give both world_point_m and world_normal, or neither')
+    return runtime_control.enqueue('cad_feature',dict(model_id=model_id,feature=feature.model_dump(),world_point_m=world_point_m,world_normal=world_normal),runtime_id)
+
+
+@mcp.tool()
+def workshop_delete(model_id:str,runtime_id:str='')->dict:
+    """Delete a part from the workspace (undoable with workshop_workspace undo); its mates and drives are removed."""
+    return runtime_control.enqueue('delete',dict(model_id=model_id),runtime_id)
 
 
 @mcp.tool()
@@ -168,14 +192,35 @@ def workshop_mate(moving_id:str,target_id:str,kind:Literal['auto','planar','revo
 
 
 @mcp.tool()
-def workshop_drive(model_id:str,mode:Literal['motor','servo','linear','off'],target:float,effort:Annotated[float,Field(gt=0,le=10000)]=.05,runtime_id:str='')->dict:
-    """Set a mated rotor/slider drive. Targets: motor rpm, servo degrees, linear meters. Effort: Nm or N."""
+def workshop_drive(model_id:str,mode:Literal['motor','servo','thrust','linear','pneumatic','off'],target:float,effort:Annotated[float,Field(ge=0,le=10000)]=.05,runtime_id:str='')->dict:
+    """Set a mated rotor/slider drive (can change while physics runs).
+    Revolute: motor (target rpm, effort max torque Nm), servo (target degrees ±90, effort Nm),
+    thrust (target throttle % -100..100, sign = spin direction; effort = max thrust N at 100%; lumped rotor, drag torque = 0.01 m x thrust).
+    Slider: linear (target position m, effort max force N), pneumatic (target supply gauge pressure kPa; effort = bore diameter m, 0 = from the piston's diameter;
+    double-acting cylinder with ideal valve timing, force = pressure x bore area falling to zero at 2 m/s piston speed)."""
     return runtime_control.enqueue('drive',dict(model_id=model_id,mode=mode,target=target,effort=effort),runtime_id)
 
 
 @mcp.tool()
-def workshop_physics(action:Literal['run','pause','reset','demo','record'],runtime_id:str='')->dict:
-    """Run/pause/reset physics, create the robotics demo or toggle motion CSV recording. Inspect measured scene state afterward."""
+def workshop_collision(model_id:str='',shape:Literal['auto','convex','voxel']|None=None,mechanism_contacts:bool|None=None,runtime_id:str='')->dict:
+    """Physics contact settings. shape (per part): convex hull (wheels/rollers roll smoothly, high-grip material), voxel (concave parts), auto (convex for
+    cylinder/tube/gear/wheel/prop parts). mechanism_contacts (workspace): false = parts joined through mates ignore each other (default), true = they collide (cams, latches). Pauses physics."""
+    return runtime_control.enqueue('collision',dict(model_id=model_id or None,shape=shape,mechanism_contacts=mechanism_contacts),runtime_id)
+
+
+@mcp.tool()
+def workshop_vehicle(action:Literal['start','stop','input'],throttle:Annotated[float,Field(ge=-1,le=1)]=0,steer:Annotated[float,Field(ge=-1,le=1)]=0,
+                     yaw:Annotated[float,Field(ge=-1,le=1)]=0,pitch:Annotated[float,Field(ge=-1,le=1)]=0,roll:Annotated[float,Field(ge=-1,le=1)]=0,
+                     hold_s:Annotated[float,Field(ge=0,le=30)]=2,runtime_id:str='')->dict:
+    """Test-drive a running mechanism like the controller sticks do. Vehicles: motor drives follow throttle (mirrored wheels auto-aligned), servos follow steer (±30°).
+    Rotorcraft (thrust drives on a free frame): altitude/attitude-hold flight controller; throttle = climb rate, pitch/roll tilt up to 20°, yaw rate.
+    input holds the values for hold_s seconds. Returns altitude/tilt/speed and per-drive targets. Run physics (with gravity) first."""
+    return runtime_control.enqueue('vehicle',dict(action=action,throttle=throttle,steer=steer,yaw=yaw,pitch=pitch,roll=roll,hold_s=hold_s),runtime_id)
+
+
+@mcp.tool()
+def workshop_physics(action:Literal['run','pause','reset','demo','record','gravity_on','gravity_off'],runtime_id:str='')->dict:
+    """Run/pause/reset physics, create the robotics demo, toggle motion CSV recording, or switch gravity (pauses physics). Inspect measured scene state afterward."""
     return runtime_control.enqueue('physics',dict(action=action),runtime_id)
 
 
@@ -193,7 +238,12 @@ def workshop_export(model_id:str,format:Literal['stl','step'],runtime_id:str='')
 
 @mcp.tool()
 def workshop_analysis(model_id:str,kind:Literal['fea','cfd'],settings:dict|None=None,runtime_id:str='')->dict:
-    """Submit the current part to real FEA/CFD. Settings match /analysis; returns backend job ID for analysis_result. Coarse preview solver limits apply."""
+    """Submit the current part to FEA/CFD; returns a backend job ID for analysis_result. Settings match /analysis:
+    resolution 0 = automatic grid (default); material one of PLA, PETG, ABS, Nylon PA12, Aluminium 6061-T6,
+    Mild steel, Stainless 304 (sets E, Poisson and yield, so results include safety_factor); force_n [x,y,z] N
+    in the part frame; support/load planes {point, normal}. FEA reports nodal-averaged max_stress_pa (clamped face
+    excluded, reported as peak_stress_at_support_pa) and warnings; CFD reports drag_n, drag_coefficient and blockage.
+    Benchmarked: cantilever deflection/stress within 3-7 %, hole Kt within ~20 %, sphere drag biased high by confinement."""
     return runtime_control.enqueue('analysis',dict(model_id=model_id,kind=kind,settings=settings or {}),runtime_id)
 
 

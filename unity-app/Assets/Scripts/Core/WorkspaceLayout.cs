@@ -1,5 +1,6 @@
 using System.Collections;
 using UnityEngine;
+using UnityEngine.XR;
 
 namespace ParametricVR.Core
 {
@@ -9,8 +10,19 @@ namespace ParametricVR.Core
     {
         IEnumerator Start()
         {
-            yield return new WaitForSeconds(.5f);
+            // A fixed half-second wait placed the palettes around the untracked
+            // origin pose when the runtime was slow to report the headset.
+            float deadline=Time.realtimeSinceStartup+6f;
+            while(RigRefs.IsXR&&!HeadTracked()&&Time.realtimeSinceStartup<deadline)yield return null;
+            yield return null; // let the rig apply the first tracked pose
             Recenter();
+        }
+        static bool HeadTracked()
+        {
+            if(RigRefs.Head==null||RigRefs.Head.localPosition.sqrMagnitude<1e-6f)return false;
+            var head=InputDevices.GetDeviceAtXRNode(XRNode.Head);
+            if(head.isValid&&head.TryGetFeatureValue(CommonUsages.isTracked,out bool tracked)&&tracked)return true;
+            return OVRPlugin.GetNodePositionTracked(OVRPlugin.Node.Head);
         }
         public void Recenter()
         {

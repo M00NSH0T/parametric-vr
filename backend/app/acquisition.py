@@ -20,12 +20,33 @@ from pydantic import BaseModel, Field
 router = APIRouter(prefix="/acquisition", tags=["Object acquisition"])
 ROOT = Path(__file__).resolve().parent.parent / "output" / "acquisition"
 LOCK = threading.RLock()
+CATALOG_GLB = "catalog.glb"
+RECONSTRUCTION_GLB = "reconstruction.glb"
+LEGACY_GLB = "model.glb"  # pre-2026-12-06 sessions stored either source here
 
 
 def folder(session_id):
+    session_id = session_id.lower()
     if not re.fullmatch(r"[a-f0-9]{32}", session_id):
         raise HTTPException(404, "Unknown acquisition")
     return ROOT / session_id
+
+
+def reconstruction_file(session_id, session):
+    """Path of the provider reconstruction, honoring legacy sessions.
+
+    Older sessions wrote both catalog imports and reconstructions to model.glb.
+    A legacy file counts as the reconstruction only if the session was never a
+    catalog import; it is renamed so the saved (already paid) result is kept.
+    """
+    base = folder(session_id)
+    target = base / RECONSTRUCTION_GLB
+    legacy = base / LEGACY_GLB
+    if not target.exists() and legacy.exists() and session.get("status") != "imported":
+        with LOCK:
+            if legacy.exists() and not target.exists():
+                legacy.replace(target)
+    return target
 
 
 def read(session_id):
@@ -240,7 +261,9 @@ def import_candidate(session_id: str, uid: str):
     glb = archive_to_glb(download(archive["url"]))
     with LOCK:
         session = read(session_id); session.update(status="imported", provenance=candidate["source_url"]); write(session)
-        (folder(session_id) / "model.glb").write_bytes(glb)
+        # Catalog imports and provider reconstructions keep separate files so an
+        # import can never be served later as the paid reconstruction (or vice versa).
+        (folder(session_id) / CATALOG_GLB).write_bytes(glb)
     return dict(name=candidate["name"], glb_b64=base64.b64encode(glb).decode(), provenance=candidate["source_url"], scale_verified=False)
 
 
@@ -283,7 +306,15 @@ def reconstruction(session_id: str):
         session = read(session_id)
     if not session["task_id"]:
         raise HTTPException(409, "No reconstruction has been started")
-    key = os.getenv("MESHY_API_KEY", "")
+    provenance = "Meshy multi-image generation from user-indexed object views; dimensions unverified"
+    target = reconstruction_file(session_id, session)
+    if target.exists():
+        # Already downloaded: serve the saved result without another provider call.
+        return dict(status="SUCCEEDED", progress=100, name=session["query"], scale_verified=False,
+                    glb_b64=base64.b64encode(target.read_bytes()).decode(), provenance=provenance)
+    key = os.getenv("MESHY_API_KEY")
+    if not key:
+        raise HTTPException(503, "Set MESHY_API_KEY on the backend to check reconstruction progress")
     result = provider("GET", f"https://api.meshy.ai/openapi/v2/tasks/{session['task_id']}",
                       headers={"Authorization": f"Bearer {key}"})
     status = result.get("status", "UNKNOWN")
@@ -293,11 +324,11 @@ def reconstruction(session_id: str):
         url = output.get("model_urls", {}).get("glb")
         if not url:
             raise HTTPException(502, "Reconstruction completed without a GLB result")
-        target = folder(session_id) / "model.glb"
-        if not target.exists():
-            target.write_bytes(archive_to_glb(download(url)))
-        response["glb_b64"] = base64.b64encode(target.read_bytes()).decode()
-        response["provenance"] = "Meshy multi-image generation from user-indexed object views; dimensions unverified"
+        glb = archive_to_glb(download(url))
+        with LOCK:
+            target.write_bytes(glb)
+        response["glb_b64"] = base64.b64encode(glb).decode()
+        response["provenance"] = provenance
     if status in ("FAILED", "CANCELED"):
         response["error"] = "Reconstruction failed at the provider; retained captures can be reviewed"
     return response

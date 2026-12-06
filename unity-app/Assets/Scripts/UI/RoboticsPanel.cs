@@ -39,27 +39,71 @@ namespace ParametricVR.UI
             _content=new GameObject("Robotic assembly controls");_content.transform.SetParent(transform,false);
             PanelDock.Register(_content);PanelDragHandle.Create(_content.transform,.345f);
             UI3D.Quad(_content.transform,new Vector3(0,-.085f,0),new Vector2(.54f,.87f),UI3D.PanelColor);
-            UI3D.Label(_content.transform,new Vector3(-.25f,.31f,-.003f),"Robotic assemblies",10);
-            Button(0,0,"Infer motor parts",()=>StartCoroutine(Infer()));Button(1,0,"Apply reviewed split",Apply);
-            Button(0,1,"Next component",()=>{if(_parts!=null)_part=(_part+1)%_parts.components.Length;});Button(1,1,"Change role",()=>{if(_parts==null)return;var p=_parts.components[_part];p.role=p.role=="housing"?"rotor":p.role=="rotor"?"component":"housing";});
-            Button(0,2,"Shaft proxy",Proxy);Button(1,2,"Pick pivot / axis",()=>{_pickPivot=true;AppStatus.Set("Select an end face: its center hit and normal define the joint pivot/axis");});
-            Button(0,3,"Revolute faces",()=>AssemblySystem.BeginMate("revolute"));Button(1,3,"Slider faces",()=>AssemblySystem.BeginMate("slider"));
-            Button(0,4,"Rotary motor",()=>Drive("motor"));Button(1,4,"Servo",()=>Drive("servo"));
-            Button(0,5,"Linear actuator",()=>Drive("linear"));Button(1,5,"Drive off",()=>Drive("off"));
-            Button(0,6,"Target +",()=>{var link=AssemblySystem.Driven(ParametricModel.Selected);if(link!=null)link.target+=link.kind=="slider"?.005f:15;});
-            Button(1,6,"Reverse / target -",()=>{var link=AssemblySystem.Driven(ParametricModel.Selected);if(link!=null)link.target=-link.target;});
-            Button(0,7,"Effort x10",()=>{var link=AssemblySystem.Driven(ParametricModel.Selected);if(link!=null)link.effort=link.effort>=5?.005f:link.effort*10;});
-            Button(1,7,"Gear ratio",()=>{_ratio=_ratio>=4?.5f:_ratio+.5f;_ratioOverride=true;});
-            Button(0,8,"Couple two shafts",Couple);Button(1,8,"Run / pause",AssemblySystem.StartSimulation);
-            Button(0,9,"Split at pivot plane",()=>StartCoroutine(Cut()));Button(1,9,"Cut offset mm",()=>SpatialKeyboard.Open("Offset from pivot plane (mm)",_cutOffsetMM.ToString(System.Globalization.CultureInfo.InvariantCulture),text=>{if(float.TryParse(text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out float offset)&&float.IsFinite(offset))_cutOffsetMM=offset;}));
-            Button(0,10,"Stroke +",()=>{var link=AssemblySystem.Driven(ParametricModel.Selected);if(link!=null&&link.kind=="slider")link.stroke=link.stroke>=.20f?.05f:link.stroke+.05f;});
-            Button(1,10,"Density kg/m³",()=>SpatialKeyboard.Open("Part density in kg/m³","1250",text=>{if(float.TryParse(text,System.Globalization.NumberStyles.Float,System.Globalization.CultureInfo.InvariantCulture,out float density)&&float.IsFinite(density)&&density>=1&&density<=25000){AssemblySystem.StopSimulation();WorkspaceHistory.Record();if(ParametricModel.Selected!=null)ParametricModel.Selected.DensityKgM3=density;}}));
-            Button(0,11,"Reset simulation",AssemblySystem.ResetSimulation);
-            Button(1,11,"Record motion CSV",RobotDrives.ToggleRecording);
-            _info=UI3D.Label(_content.transform,new Vector3(-.25f,-.325f,-.003f),"",6);_content.SetActive(false);
+            UI3D.Label(_content.transform,new Vector3(-.25f,.31f,-.003f),"Mechanisms & robotics",10);
+            var pages=new[]{"Joints","Drives","Simulate","Motor import"};
+            for(int i=0;i<pages.Length;i++){string page=pages[i];_tabs[page]=UI3D.Button(_content.transform,new Vector3(-.2025f+i*.135f,.262f,-.004f),new Vector2(.128f,.036f),page,()=>ShowPage(page));}
+            _info=UI3D.Label(_content.transform,new Vector3(-.25f,-.2f,-.003f),"",6);
+            ShowPage("Joints");_content.SetActive(false);
         }
-        void Button(int column,int row,string text,Action action)=>UI3D.Button(_content.transform,new Vector3(column==0?-.13f:.13f,.26f-row*.046f,-.004f),new Vector2(.246f,.037f),text,action);
-        public void Toggle(){PanelDock.Toggle(_content);}
+        readonly System.Collections.Generic.Dictionary<string,UIButton> _tabs=new System.Collections.Generic.Dictionary<string,UIButton>();
+        GameObject _pageRoot;string _page="Joints";
+        static MateData Link=>AssemblySystem.Driven(ParametricModel.Selected);
+        static string F(float v)=>v.ToString("0.###",System.Globalization.CultureInfo.InvariantCulture);
+        public void ShowPage(string page)
+        {
+            _page=page;foreach(var t in _tabs)t.Value.SetSelected(t.Key==page);
+            if(_pageRoot!=null){_pageRoot.SetActive(false);Destroy(_pageRoot);}
+            _pageRoot=new GameObject("Robotics "+page);_pageRoot.transform.SetParent(_content.transform,false);
+            var link=Link;var model=ParametricModel.Selected;
+            void B(int column,int row,string text,Action action)=>UI3D.Button(_pageRoot.transform,new Vector3(column==0?-.13f:.13f,.205f-row*.046f,-.004f),new Vector2(.246f,.037f),text,()=>{action();if(_pageRoot!=null)ShowPage(_page);});
+            void Number(string title,float value,string unit,Action<float> set)=>DimensionNumpad.Prompt(title,value,unit,v=>{if(float.IsFinite(v))set(v);ShowPage(_page);});
+            if(page=="Joints")
+            {
+                B(0,0,"Revolute (hinge)",()=>AssemblySystem.BeginMate("revolute"));B(1,0,"Slider",()=>AssemblySystem.BeginMate("slider"));
+                B(0,1,"Auto mate / pin in bore",()=>AssemblySystem.BeginMate("auto"));B(1,1,"Release mates",AssemblySystem.RemoveSelectedMates);
+                B(0,2,"Pick pivot / axis",()=>{_pickPivot=true;AppStatus.Set("Select an end face: its center hit and normal define the joint pivot/axis");});
+                B(1,2,"Stroke · "+(link!=null&&link.kind=="slider"?F(link.stroke*1000)+" mm":"slider"),()=>{if(link==null||link.kind!="slider"){AppStatus.Set("Select a part with a slider mate");return;}Number("Slider travel (total)",link.stroke*1000,"mm",v=>{WorkspaceHistory.Record();link.stroke=Mathf.Clamp(v,1,2000)*.001f;});});
+                B(0,3,"Couple two shafts",Couple);B(1,3,"Gear ratio · "+F(_ratio),()=>Number("Gear ratio B/A",_ratio,"count",v=>{_ratio=Mathf.Clamp(v,.05f,20);_ratioOverride=true;}));
+                B(0,4,"Anchor / free",()=>{if(model==null)return;AssemblySystem.StopSimulation();WorkspaceHistory.Record();model.IsLocked=!model.IsLocked;AppStatus.Set(model.IsLocked?"Part anchored":"Part free");});
+                B(1,4,"Run / pause",AssemblySystem.StartSimulation);
+            }
+            else if(page=="Drives")
+            {
+                B(0,0,"Rotary motor",()=>Drive("motor"));B(1,0,"Servo",()=>Drive("servo"));
+                B(0,1,"Rotor thrust (prop)",()=>Drive("thrust"));B(1,1,"Linear actuator",()=>Drive("linear"));
+                B(0,2,"Air cylinder",()=>Drive("pneumatic"));B(1,2,"Drive off",()=>Drive("off"));
+                string unit=DriveUnit(link);
+                B(0,3,"Target · "+(link!=null?F(link.target)+" "+unit:"—"),()=>{if(link==null)return;Number("Drive target ("+unit+")",link.target,unit,v=>{WorkspaceHistory.Record();link.target=v;});});
+                B(1,3,"Reverse",()=>{if(link!=null)link.target=-link.target;});
+                string effort=EffortLabel(link);
+                B(0,4,effort+" · "+(link!=null?EffortValue(link):"—"),()=>{if(link==null)return;bool bore=link.drive=="pneumatic";Number(effort,bore?link.effort*1000:link.effort,bore?"mm":link.drive=="thrust"||link.kind=="slider"?"N":"N m",v=>{WorkspaceHistory.Record();link.effort=bore?Mathf.Clamp(v,2,500)*.001f:Mathf.Clamp(v,.0001f,10000);});});
+                B(1,4,"Run / pause",AssemblySystem.StartSimulation);
+            }
+            else if(page=="Simulate")
+            {
+                B(0,0,AssemblySystem.IsSimulating?"Pause physics":"Run physics",AssemblySystem.StartSimulation);B(1,0,"Reset to start",AssemblySystem.ResetSimulation);
+                B(0,1,"Gravity · "+(AssemblySystem.Gravity?"on":"off"),()=>{AssemblySystem.StopSimulation();AssemblySystem.Gravity=!AssemblySystem.Gravity;AppStatus.Set("Gravity "+(AssemblySystem.Gravity?"on":"off"));});
+                B(1,1,VehicleControl.Active?"End test drive":"Test drive / fly",()=>{if(VehicleControl.Active)VehicleControl.End();else{if(!AssemblySystem.IsSimulating)AssemblySystem.StartSimulation();VehicleControl.Begin();}});
+                B(0,2,"Mated parts collide · "+(AssemblySystem.MechanismContacts?"on":"off"),()=>{AssemblySystem.StopSimulation();AssemblySystem.MechanismContacts=!AssemblySystem.MechanismContacts;AppStatus.Set(AssemblySystem.MechanismContacts?"Parts joined by mates now collide (cams, latches)":"Parts joined by mates pass through each other (linkages, wheels)");});
+                B(1,2,"Contact · "+(model!=null?model.CollisionShape:"—"),()=>{if(model!=null)AssemblySystem.SetCollisionShape(model,model.CollisionShape=="auto"?"convex":model.CollisionShape=="convex"?"voxel":"auto");});
+                B(0,3,"Density · "+(model!=null?F(model.DensityKgM3):"—")+" kg/m³",()=>{if(model==null)return;Number("Part density (kg/m³)",model.DensityKgM3,"count",v=>{if(v<1||v>25000)return;AssemblySystem.StopSimulation();WorkspaceHistory.Record();model.DensityKgM3=v;});});
+                B(1,3,"Record motion CSV",RobotDrives.ToggleRecording);
+                B(0,4,"Motor playground",CreateDemo);
+            }
+            else
+            {
+                B(0,0,"Infer motor parts",()=>StartCoroutine(Infer()));B(1,0,"Apply reviewed split",Apply);
+                B(0,1,"Next component",()=>{if(_parts!=null)_part=(_part+1)%_parts.components.Length;});B(1,1,"Change role",()=>{if(_parts==null)return;var p=_parts.components[_part];p.role=p.role=="housing"?"rotor":p.role=="rotor"?"component":"housing";});
+                B(0,2,"Shaft proxy",Proxy);B(1,2,"Pick pivot / axis",()=>{_pickPivot=true;AppStatus.Set("Select an end face: its center hit and normal define the joint pivot/axis");});
+                B(0,3,"Split at pivot plane",()=>StartCoroutine(Cut()));B(1,3,"Cut offset · "+F(_cutOffsetMM)+" mm",()=>Number("Offset from pivot plane",_cutOffsetMM,"mm",v=>_cutOffsetMM=v));
+            }
+        }
+        static string DriveUnit(MateData link)=>link==null?"":link.drive=="servo"?"deg":link.drive=="thrust"?"% throttle":link.drive=="pneumatic"?"kPa":link.kind=="slider"?"m":"rpm";
+        static string EffortLabel(MateData link)=>link==null?"Effort":link.drive=="pneumatic"?"Bore":link.drive=="thrust"?"Max thrust":link.kind=="slider"?"Max force":"Max torque";
+        static string EffortValue(MateData link)=>link.drive=="pneumatic"?F(link.effort*1000)+" mm":link.drive=="thrust"||link.kind=="slider"?F(link.effort)+" N":F(link.effort)+" N m";
+        public void Toggle(){PanelDock.Toggle(_content);if(_content.activeSelf)ShowPage(_page);}
+        public void Show(string page){if(!_content.activeSelf)PanelDock.Toggle(_content);ShowPage(page);}
+        ParametricModel _shownSelection;bool _shownSimulating,_shownVehicle;
         void Update()
         {
             if(_info==null||!_content.activeSelf)return;
@@ -68,12 +112,14 @@ namespace ParametricVR.UI
             if(_parts!=null&&_parts.components.Length>0){var p=_parts.components[_part];text+=$"Review {_part+1}/{_parts.components.Length}: {p.role}\nAxis ({p.axis[0]:0.#},{p.axis[1]:0.#},{p.axis[2]:0.#}) | confidence {p.confidence:0.00}\n";}
             if(link!=null)
             {
-                string units=link.kind=="slider"?"m":link.drive=="servo"?"deg":"rpm";
-                text+=$"{link.drive}: target {link.target:0.###} {units}\nEffort cap {link.effort:0.###} {(link.kind=="slider"?"N":"N m")}\n";
-                var hinge=model.GetComponent<HingeJoint>();if(hinge!=null)text+=$"Position {RobotDrives.Position(link):0.#}° | speed {hinge.velocity/6:0.#} rpm\n";
+                text+=$"{link.kind} · {link.drive}: target {link.target:0.###} {DriveUnit(link)} · {EffortLabel(link)} {EffortValue(link)}\n";
+                if(link.drive=="pneumatic")text+=$"Static piston force {link.target*1000*RobotDrives.PneumaticArea(link):0.#} N (pressure × bore area)\n";
+                var hinge=model.GetComponent<HingeJoint>();if(hinge!=null&&AssemblySystem.IsSimulating)text+=$"Position {RobotDrives.Position(link):0.#}° | speed {hinge.velocity/6:0.#} rpm\n";
             }
             else text+="Select a driven rotor or slider.\n";
-            _info.text=text+"Drive ratings are assumptions.\nIdeal joints/ratios; coarse voxel contacts.";
+            if(VehicleControl.Active)text+="Test drive: "+VehicleControl.Status+"\n";
+            _info.text=text+"Drive ratings are assumptions. Ideal joints/ratios;\ncoarse contacts. Mated parts collide: "+(AssemblySystem.MechanismContacts?"yes":"no");
+            if(_shownSelection!=ParametricModel.Selected||_shownSimulating!=AssemblySystem.IsSimulating||_shownVehicle!=VehicleControl.Active){_shownSelection=ParametricModel.Selected;_shownSimulating=AssemblySystem.IsSimulating;_shownVehicle=VehicleControl.Active;ShowPage(_page);}
         }
         IEnumerator Infer()
         {
@@ -141,8 +187,25 @@ namespace ParametricVR.UI
         void Drive(string mode)
         {
             var link=AssemblySystem.Driven(ParametricModel.Selected);if(link==null){AppStatus.Set("Create a revolute or slider mate on the driven part first");return;}
-            if((mode=="linear")!=(link.kind=="slider")&&mode!="off"){AppStatus.Set("Linear drives need a slider; motors/servos need a revolute joint");return;}
-            WorkspaceHistory.Record();link.drive=mode;link.target=mode=="linear"?.01f:mode=="servo"?45:30;
+            bool sliderMode=mode=="linear"||mode=="pneumatic";
+            if(sliderMode!=(link.kind=="slider")&&mode!="off"){AppStatus.Set("Linear / air drives need a slider; motors, servos and rotors need a revolute joint");return;}
+            WorkspaceHistory.Record();link.drive=mode;
+            switch(mode)
+            {
+                case "linear":link.target=.01f;break;
+                case "servo":case "motor":
+                {
+                    // Use the library rating of the motor/servo this joint turns on (assumed values).
+                    var parts=FindObjectsByType<ParametricModel>(FindObjectsSortMode.None);
+                    var hw=parts.FirstOrDefault(p=>(p.InstanceId==link.b||p.InstanceId==link.a)&&p.OutputType==(mode=="servo"?"servo":"dc_gearmotor"));
+                    link.target=mode=="servo"?45:hw!=null&&hw.RatedRpm>0?hw.RatedRpm:30;
+                    if(hw!=null&&hw.RatedTorqueNm>0){link.effort=hw.RatedTorqueNm;AppStatus.Set($"{mode} drive from {hw.DisplayName} rating (assumed): {(mode=="servo"?"":link.target.ToString("0")+" rpm, ")}{link.effort:0.###} N m");}
+                    break;
+                }
+                case "thrust":link.target=0;if(link.effort<.5f)link.effort=5;AppStatus.Set("Rotor thrust: set max thrust per rotor, then Simulate › Test drive / fly");break;
+                case "pneumatic":link.target=400;link.effort=RobotDrives.AutoBore(ParametricModel.Selected);
+                    AppStatus.Set($"Air cylinder: 400 kPa on a {link.effort*1000:0.#} mm bore = {link.target*1000*RobotDrives.PneumaticArea(link):0.#} N static force");break;
+            }
         }
         void Couple()
         {

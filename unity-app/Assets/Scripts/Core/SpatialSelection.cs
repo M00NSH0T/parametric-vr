@@ -9,12 +9,18 @@ namespace ParametricVR.Core
     {
         public static bool Multi;
         static readonly HashSet<ParametricModel> Selection=new HashSet<ParametricModel>();
-        public static void Touch(ParametricModel model)
+        /// <summary>
+        /// Programmatic selection (grab, push/pull, new part) only adds in multi-select;
+        /// toggling a member out happens only on an explicit pointer touch, otherwise
+        /// grabbing a selected group removed the grabbed part from its own group.
+        /// </summary>
+        public static void Touch(ParametricModel model,bool toggle=false)
         {
             Selection.RemoveWhere(m=>m==null);
             if(!Multi){Selection.Clear();Selection.Add(model);}
-            else if(!Selection.Add(model))Selection.Remove(model);
+            else if(!Selection.Add(model)&&toggle)Selection.Remove(model);
         }
+        public static bool Contains(ParametricModel model)=>Selection.Contains(model);
         public static ParametricModel[] Members(ParametricModel model)
         {
             if(!string.IsNullOrEmpty(model.GroupId))return Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).Where(m=>m.GroupId==model.GroupId).ToArray();
@@ -32,6 +38,13 @@ namespace ParametricVR.Core
     }
     public static class LocalCadRequest
     {
-        public static string For(ParametricModel model)=>"{\"template\":\""+model.TemplateId+"\",\"values\":"+UI.WorkbenchPanel.ValuesJson(model)+"}";
+        // Templates with an exact-solid counterpart in backend/app/local_cad.py.
+        static readonly HashSet<string> BackendTemplates=new HashSet<string>{"box","cylinder","tube","hex_prism","wine_glass","spur_gear"};
+        /// <summary>Request body for /models/local, or null when the part has no exact-solid adapter.</summary>
+        public static string For(ParametricModel model)
+        {
+            if(model==null||model.IsRemote||string.IsNullOrEmpty(model.TemplateId)||!BackendTemplates.Contains(model.TemplateId))return null;
+            return "{\"template\":\""+model.TemplateId+"\",\"values\":"+UI.WorkbenchPanel.ValuesJson(model)+"}";
+        }
     }
 }

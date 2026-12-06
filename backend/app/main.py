@@ -23,7 +23,7 @@ from .schemas import (GenerateRequest, ModelResponse, ParameterDef,
                       RegenerateRequest, TranscribeResponse)
 from .step_import import MAX_STEP_BYTES, step_to_glb
 from .analysis import AnalysisRequest, solve_fea, solve_cfd
-from . import jobs, acquisition, robotics, hardware, cad_operations, runtime_control
+from . import jobs, acquisition, robotics, hardware, cad_operations, runtime_control, components
 from .mcp_server import mcp, http_app as mcp_http_app
 from .local_cad import LocalCadRequest, source as local_cad_source
 
@@ -43,6 +43,7 @@ app.include_router(robotics.router)
 app.include_router(hardware.router)
 app.include_router(cad_operations.router)
 app.include_router(runtime_control.router)
+app.include_router(components.router)
 app.mount('/mcp',mcp_http_app)
 CAD_PART_PREFIX = re.compile(r"^cad part\b[\s,:.!—–-]*", re.IGNORECASE)
 
@@ -233,8 +234,21 @@ def export(model_id: str, format: str = "step") -> Response:
 
     media = "application/step" if format == "step" else "model/stl"
     return Response(content=data, media_type=media, headers={
-        "Content-Disposition": f'attachment; filename="{name}.{format}"',
+        "Content-Disposition": content_disposition(name, format),
     })
+
+
+def content_disposition(name: str, extension: str) -> str:
+    """Attachment header safe for any model name (names are often voice prompts).
+
+    HTTP headers must be Latin-1; quotes and control characters would break the
+    quoted filename. Send an ASCII fallback plus the RFC 5987 UTF-8 form.
+    """
+    from urllib.parse import quote
+    clean = re.sub(r"[\x00-\x1f\x7f]+", " ", name).strip() or "model"
+    ascii_name = re.sub(r'[^A-Za-z0-9 ._()-]+', "_", clean).strip(" ._") or "model"
+    utf8_name = quote(f"{clean}.{extension}", safe="")
+    return f'attachment; filename="{ascii_name[:80]}.{extension}"; filename*=UTF-8\'\'{utf8_name}'
 
 
 @app.post("/imports/step", response_class=Response)
@@ -252,19 +266,36 @@ async def import_step_preview(request: Request) -> Response:
     return Response(content=glb, media_type="model/gltf-binary")
 
 
+MAX_AUDIO_BYTES = 25 * 1024 * 1024  # Whisper upload limit
+
+
 @app.post("/transcribe", response_model=TranscribeResponse)
 async def transcribe(request: Request) -> TranscribeResponse:
     if not os.environ.get("OPENAI_API_KEY"):
         raise HTTPException(
             501, "Voice transcription needs OPENAI_API_KEY (Whisper) in backend/.env")
-    wav = await request.body()
+    wav = bytearray()
+    async for chunk in request.stream():
+        if len(wav) + len(chunk) > MAX_AUDIO_BYTES:
+            raise HTTPException(413, "Voice clips are limited to 25 MiB")
+        wav.extend(chunk)
     if len(wav) < 100:
         raise HTTPException(400, "Empty audio")
 
-    from openai import OpenAI
-    client = OpenAI()
-    result = client.audio.transcriptions.create(
-        model="whisper-1",
-        file=("speech.wav", io.BytesIO(wav), "audio/wav"),
-    )
-    return TranscribeResponse(text=result.text.strip())
+    def call_whisper() -> str:
+        from openai import OpenAI
+        client = OpenAI(timeout=60, max_retries=1)
+        result = client.audio.transcriptions.create(
+            model="whisper-1",
+            file=("speech.wav", io.BytesIO(bytes(wav)), "audio/wav"),
+        )
+        return result.text.strip()
+
+    try:
+        # The OpenAI client is synchronous; keep it off the event loop so MCP,
+        # runtime-control polling and other requests stay responsive.
+        text = await run_in_threadpool(call_whisper)
+    except Exception as exc:  # noqa: BLE001 - network/auth/format errors from the provider
+        log.warning("Transcription failed: %s", type(exc).__name__)
+        raise HTTPException(502, "Speech transcription service failed; try again") from exc
+    return TranscribeResponse(text=text)

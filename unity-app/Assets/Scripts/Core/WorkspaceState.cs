@@ -12,10 +12,25 @@ namespace ParametricVR.Core
     {
         public float[] vertices = Array.Empty<float>();
         public int[] triangles = Array.Empty<int>();
+        // Model meshes are never edited in place (every change makes a new Mesh), so
+        // the copy for an unchanged mesh can be shared by all 24 undo snapshots
+        // instead of re-reading every vertex on each recorded edit.
+        static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Mesh, MeshData> Cache =
+            new System.Runtime.CompilerServices.ConditionalWeakTable<Mesh, MeshData>();
+        public bool IsEmpty => vertices == null || triangles == null || vertices.Length < 9 || triangles.Length < 3;
         public static MeshData FromMesh(Mesh mesh)
         {
             if (mesh == null) return new MeshData();
-            return new MeshData { vertices = mesh.vertices.SelectMany(v => new[]{v.x,v.y,v.z}).ToArray(), triangles = mesh.triangles };
+            if (Cache.TryGetValue(mesh, out var cached)) return cached;
+            var points = mesh.vertices;
+            var flat = new float[points.Length * 3];
+            for (int i = 0; i < points.Length; i++)
+            {
+                flat[i * 3] = points[i].x; flat[i * 3 + 1] = points[i].y; flat[i * 3 + 2] = points[i].z;
+            }
+            var data = new MeshData { vertices = flat, triangles = mesh.triangles };
+            Cache.Add(mesh, data);
+            return data;
         }
         public Mesh ToMesh()
         {
@@ -36,6 +51,12 @@ namespace ParametricVR.Core
         public Vector3 axis,pivot;
         public float density;
         public bool calibrated;
+        /// <summary>Physics contact shape: auto, convex (round wheels) or voxel.</summary>
+        public string collision;
+        /// <summary>Library motor/servo output (type, shaft diameter mm, assumed rpm / torque).</summary>
+        public string outputType;public float shaftMm,ratedRpm,ratedTorque;
+        /// <summary>True when a backend part was captured before its rebuild returned.</summary>
+        public bool stale;
         public MeshData mesh;
     }
     [Serializable] public class WorkspaceSnapshot
@@ -58,7 +79,22 @@ namespace ParametricVR.Core
         public static Vector3 SpawnPoint()
         {
             var head=RigRefs.Head;
-            return head != null ? head.position+head.forward*.65f-Vector3.up*.20f : new Vector3(0,1.1f,.8f);
+            var basePoint=head != null ? head.position+head.forward*.65f-Vector3.up*.20f : new Vector3(0,1.1f,.8f);
+            // New parts used to stack on top of each other at one point. Step
+            // sideways (right, left, further right...) to the first clear spot.
+            var right=head!=null?Vector3.ProjectOnPlane(head.right,Vector3.up).normalized:Vector3.right;
+            if(right.sqrMagnitude<.5f)right=Vector3.right;
+            var occupied=new List<Bounds>();
+            foreach(var m in UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None))
+                foreach(var r in m.GetComponentsInChildren<Renderer>()){var b=r.bounds;b.Expand(.04f);occupied.Add(b);}
+            for(int i=0;i<15;i++)
+            {
+                int k=(i+1)/2*(i%2==1?1:-1);
+                var candidate=basePoint+right*(.16f*k);
+                var probe=new Bounds(candidate,Vector3.one*.10f);
+                if(!occupied.Exists(b=>b.Intersects(probe)))return candidate;
+            }
+            return basePoint+Vector3.up*.18f;
         }
         public static void ResetView()
         {
@@ -72,7 +108,8 @@ namespace ParametricVR.Core
                 .Select(m=>new ModelSnapshot { id=m.InstanceId,name=m.DisplayName,template=m.TemplateId,remote=m.RemoteId,
                     position=m.transform.localPosition,rotation=m.transform.localRotation,locked=m.IsLocked,
                     parameters=JsonUtility.ToJson(m.Params),provenance=m.Provenance,hardware=m.HardwareId,mesh=MeshData.FromMesh(m.GeometryMesh()),
-                    role=m.ComponentRole,axis=m.JointAxis,pivot=m.JointPivot,group=m.GroupId,density=m.DensityKgM3,calibrated=m.ScaleCalibrated }).ToArray(),
+                    role=m.ComponentRole,axis=m.JointAxis,pivot=m.JointPivot,group=m.GroupId,density=m.DensityKgM3,calibrated=m.ScaleCalibrated,collision=m.CollisionShape,outputType=m.OutputType,shaftMm=m.ShaftDiameterMm,ratedRpm=m.RatedRpm,ratedTorque=m.RatedTorqueNm,
+                    stale=m.IsRemote&&!m.IsCurrent }).ToArray(),
                 mates=AssemblySystem.Capture(),gears=RobotDrives.Capture() };
         }
         public static void Restore(WorkspaceSnapshot snapshot)
@@ -85,7 +122,7 @@ namespace ParametricVR.Core
                    !float.IsFinite(model.rotation.x+model.rotation.y+model.rotation.z+model.rotation.w)||model.rotation.x*model.rotation.x+model.rotation.y*model.rotation.y+model.rotation.z*model.rotation.z+model.rotation.w*model.rotation.w<.1f)
                     throw new InvalidDataException("Invalid or duplicate part identity/pose; current workspace retained");
                 var mesh=model.mesh;
-                if(mesh==null||mesh.vertices==null||mesh.triangles==null||mesh.vertices.Length<9||mesh.vertices.Length%3!=0||mesh.triangles.Length%3!=0||mesh.vertices.Any(v=>!float.IsFinite(v))||mesh.triangles.Any(i=>i<0||i>=mesh.vertices.Length/3))
+                if(mesh==null||mesh.IsEmpty||mesh.vertices.Length%3!=0||mesh.triangles.Length%3!=0||mesh.vertices.Any(v=>!float.IsFinite(v))||mesh.triangles.Any(i=>i<0||i>=mesh.vertices.Length/3))
                     throw new InvalidDataException("Invalid saved geometry; current workspace retained");
                 var parameters=JsonUtility.FromJson<ParameterSet>(model.parameters);
                 if(parameters?.parameters==null||parameters.parameters.Any(p=>p==null||!double.IsFinite(p.value)))throw new InvalidDataException("Invalid saved parameters; current workspace retained");
@@ -94,12 +131,16 @@ namespace ParametricVR.Core
             if((snapshot.mates??Array.Empty<MateData>()).Any(m=>m==null||!ids.Contains(m.a)||!ids.Contains(m.b))||
                (snapshot.gears??Array.Empty<GearData>()).Any(g=>g==null||!ids.Contains(g.a)||!ids.Contains(g.b)))throw new InvalidDataException("Assembly references a missing part; current workspace retained");
             AssemblySystem.StopSimulation();
+            // Undo/redo rebuilds every part; keep the selected part (same stable ID)
+            // selected so its on-part dimensions stay up instead of vanishing.
+            string selectedId=ParametricModel.Selected!=null?ParametricModel.Selected.InstanceId:null;
             foreach(var m in UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None))
             { m.gameObject.SetActive(false); UnityEngine.Object.Destroy(m.gameObject); }
             ParametricModel.ClearSelection();
             foreach(var m in snapshot.models) ParametricModel.Restore(m);
             AssemblySystem.Restore(snapshot.mates);
             RobotDrives.Restore(snapshot.gears);
+            if(selectedId!=null)UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).FirstOrDefault(m=>m.InstanceId==selectedId)?.Select();
         }
         public static void Save()
         {
@@ -133,9 +174,20 @@ namespace ParametricVR.Core
         static void Apply(List<WorkspaceSnapshot> from,List<WorkspaceSnapshot> to)
         {
             if (from.Count==0) { AppStatus.Set("No more history"); return; }
-            to.Add(WorkspaceState.Capture()); var snapshot=from[from.Count-1]; from.RemoveAt(from.Count-1);
+            // Change the stacks only after the step restores: Restore validates
+            // before touching the scene, so a bad step leaves the workspace and the
+            // rest of the history intact instead of silently losing the current state.
+            var current=WorkspaceState.Capture(); var snapshot=from[from.Count-1];
             Restoring=true;
-            try { WorkspaceState.Restore(snapshot); } finally { Restoring=false; }
+            try { WorkspaceState.Restore(snapshot); }
+            catch (Exception e) when (e is InvalidDataException || e is ArgumentException)
+            {
+                from.RemoveAt(from.Count-1);
+                AppStatus.Set("Skipped an unusable history step: "+e.Message);
+                return;
+            }
+            finally { Restoring=false; }
+            from.RemoveAt(from.Count-1); to.Add(current);
         }
         public static void Undo() { Apply(Past,Future); }
         public static void Redo() { Apply(Future,Past); }

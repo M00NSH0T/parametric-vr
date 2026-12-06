@@ -24,7 +24,10 @@ namespace ParametricVR.EditorTools
             // Quest requirements
             PlayerSettings.SetScriptingBackend(BuildTargetGroup.Android, ScriptingImplementation.IL2CPP);
             PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
-            PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel29;
+            // Meta's project setup tool requires API 32 (Android 12L) for current
+            // Horizon OS; configuring 29 here undid that fix on every build.
+            if (PlayerSettings.Android.minSdkVersion < AndroidSdkVersions.AndroidApiLevel32)
+                PlayerSettings.Android.minSdkVersion = AndroidSdkVersions.AndroidApiLevel32;
             // Classic Activity avoids a separate GameActivity native build and
             // remains supported by Unity 6 and the OVR runtime.
             PlayerSettings.Android.applicationEntry = AndroidApplicationEntry.Activity;

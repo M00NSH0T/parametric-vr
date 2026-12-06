@@ -91,16 +91,15 @@ namespace ParametricVR.IO
 
         static IEnumerator ImportGltf(string path)
         {
-            var gltf = new GltfImport();
-            var loadTask = gltf.Load(new Uri(Path.GetFullPath(path)));
+            var loadTask = GltfLoading.FromFile(path);
             while (!loadTask.IsCompleted) yield return null;
-            if (loadTask.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || !loadTask.Result)
+            if (loadTask.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || loadTask.Result == null)
             {
-                AppStatus.Set("glTF load failed");
+                AppStatus.Set("glTF load failed or has no mesh geometry");
                 yield break;
             }
 
-            yield return SpawnGltf(gltf, path);
+            SpawnGltf(loadTask.Result, path);
         }
 
         static IEnumerator ImportStep(string path)
@@ -125,54 +124,52 @@ namespace ParametricVR.IO
                 yield break;
             }
 
-            var gltf = new GltfImport();
-            var loadTask = gltf.LoadGltfBinary(req.downloadHandler.data);
+            var loadTask = GltfLoading.FromBinary(req.downloadHandler.data);
             while (!loadTask.IsCompleted) yield return null;
-            if (loadTask.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || !loadTask.Result)
+            if (loadTask.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || loadTask.Result == null)
             {
-                AppStatus.Set("STEP preview load failed");
+                AppStatus.Set("STEP preview load failed or has no mesh geometry");
                 yield break;
             }
 
-            yield return SpawnGltf(gltf, path);
+            SpawnGltf(loadTask.Result, path);
         }
 
-        static IEnumerator SpawnGltf(GltfImport gltf, string path)
+        static void SpawnGltf(GameObject root, string path)
         {
-            var root = new GameObject("gltf");
-            var instTask = gltf.InstantiateMainSceneAsync(root.transform);
-            while (!instTask.IsCompleted) yield return null;
-            if (instTask.Status != System.Threading.Tasks.TaskStatus.RanToCompletion || !instTask.Result)
-            {
-                UnityEngine.Object.Destroy(root);
-                AppStatus.Set("Could not create imported geometry");
-                yield break;
-            }
-
             var go = new GameObject("Imported_" + Path.GetFileNameWithoutExtension(path));
             WorkspaceHistory.Record();
             go.transform.SetParent(WorkspaceState.Models,false);
             go.transform.position = SpawnPosition();
-            root.transform.SetParent(go.transform, false);
             var model = go.AddComponent<ParametricModel>();
             model.DisplayName = Path.GetFileNameWithoutExtension(path);
-            model.AdoptGltf(root);
+            // AdoptGltf parents the root itself; parenting it here first made
+            // AdoptGltf's cleanup destroy the hierarchy it was about to adopt.
+            if (!model.AdoptGltf(root))
+            {
+                go.SetActive(false); UnityEngine.Object.Destroy(go);
+                AppStatus.Set("Import failed: no mesh geometry");
+                return;
+            }
             model.Select();
             AppStatus.Set($"Imported {model.DisplayName}");
         }
 
         static void SpawnMesh(Mesh mesh, string name)
         {
-            if (mesh == null) { AppStatus.Set("Import failed: empty mesh"); return; }
+            if (mesh == null || mesh.vertexCount < 3 || mesh.GetIndexCount(0) < 3)
+            {
+                if (mesh != null) UnityEngine.Object.Destroy(mesh);
+                AppStatus.Set("Import failed: file has no triangles");
+                return;
+            }
             var go = new GameObject("Imported_" + name);
             WorkspaceHistory.Record();
             go.transform.SetParent(WorkspaceState.Models,false);
             go.transform.position = SpawnPosition();
             var model = go.AddComponent<ParametricModel>();
             model.DisplayName = name;
-            go.GetComponent<MeshFilter>().sharedMesh = mesh;
-            var col = go.GetComponent<MeshCollider>();
-            if (col != null) col.sharedMesh = mesh;
+            model.SetImportedMesh(mesh);
             model.Select();
             AppStatus.Set($"Imported {name}");
         }
@@ -208,7 +205,10 @@ namespace ParametricVR.IO
 
         static Mesh LoadBinary(byte[] bytes)
         {
+            if (bytes.Length < 84) throw new InvalidDataException("STL file is truncated");
             uint triCount = BitConverter.ToUInt32(bytes, 80);
+            if (triCount > (bytes.Length - 84) / 50)
+                throw new InvalidDataException($"STL header lists {triCount} triangles but the file holds {(bytes.Length - 84) / 50}");
             var verts = new Vector3[triCount * 3];
             var tris = new int[triCount * 3];
             int offset = 84;
@@ -255,8 +255,11 @@ namespace ParametricVR.IO
             return Build(verts.ToArray(), tris);
         }
 
+        // Same frame as backend glTF (build123d + glTFast): CAD (x, y, z) mm, Z-up
+        // -> Unity (-x, z, -y) m, so a part imported as STL lines up with the same
+        // part imported as STEP. ExportManager.ToStl applies the exact inverse.
         static Vector3 Convert(float x, float y, float z) =>
-            new Vector3(x / 1000f, z / 1000f, y / 1000f);
+            new Vector3(-x / 1000f, z / 1000f, -y / 1000f);
 
         static Mesh Build(Vector3[] verts, int[] tris)
         {

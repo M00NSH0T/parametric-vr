@@ -36,7 +36,7 @@ namespace ParametricVR.UI
         {
             if(action=="new")StartCoroutine(NewSession());
             if(action=="capture")StartCoroutine(Capture());
-            if(action=="search"){_query=text;StartCoroutine(Search());}
+            if(action=="search"){if(!string.IsNullOrWhiteSpace(text))_query=text;StartCoroutine(Search());}
             if(action=="resume")ResumeLastJob();
             if(action=="reconstruct")StartCoroutine(Reconstruct());
             if(action=="stop"){if(_questCamera!=null)_questCamera.enabled=false;if(_desktopCamera!=null)_desktopCamera.Stop();}
@@ -69,6 +69,7 @@ namespace ParametricVR.UI
         public void ResumeJob(string id)
         {
             if(!Guid.TryParseExact(id,"N",out _)){AppStatus.Set("Invalid capture ID");return;}
+            id=id.ToLowerInvariant(); // backend capture folders are lowercase hex
             File.WriteAllText(BookmarkPath,JsonUtility.ToJson(new AcquisitionBookmark{session_id=id,server=BackendClient.Instance.baseUrl.TrimEnd('/')}));ResumeLastJob();
         }
         IEnumerator ResumeSession()
@@ -179,12 +180,15 @@ namespace ParametricVR.UI
             if(_session==null)yield break;_busy=true;bool accepted=false;
             FabricationStation.Instance?.Begin("Submitting Meshy scan…");
             yield return ServiceClient.Call<AcquisitionState>("POST","/acquisition/"+_session.session_id+"/reconstruct",new ReconstructionRequest(),r=>{_session=r;Refresh();accepted=true;FabricationSubmitted=true;});
+            int misses=0;
             if(accepted)
             for(int i=0;i<360;i++)
             {
                 yield return new WaitForSeconds(5);AcquisitionResult result=null;
                 yield return ServiceClient.Call<AcquisitionResult>("GET","/acquisition/"+_session.session_id+"/reconstruction",null,r=>result=r);
-                if(result==null){FabricationStation.Instance?.Fail("Connection interrupted");break;}
+                // One dropped poll (Wi-Fi blip, provider 502) must not abandon a paid job.
+                if(result==null){if(++misses<4){AppStatus.Set("Reconnecting to the reconstruction job…");continue;}FabricationStation.Instance?.Fail("Connection interrupted; Resume last job continues the saved result");break;}
+                misses=0;
                 FabricationStation.Instance?.Report(result.progress,"Meshy · "+result.status.ToLowerInvariant());
                 if(result.status=="SUCCEEDED"){yield return Spawn(result,true);break;}
                 if(result.status=="FAILED"||result.status=="CANCELED"){AppStatus.Set(result.error);FabricationStation.Instance?.Fail(result.error??"Provider could not finish");break;}
@@ -201,13 +205,17 @@ namespace ParametricVR.UI
             if(task.IsFaulted||task.Result==null){AppStatus.Set("Acquired mesh could not be loaded");if(fabricated)FabricationStation.Instance?.Fail("Model download could not be opened");yield break;}
             WorkspaceHistory.Record();var go=new GameObject("Acquired "+result.name);go.transform.SetParent(WorkspaceState.Models,false);go.transform.position=WorkspaceState.SpawnPoint();
             var model=go.AddComponent<ParametricModel>();model.DisplayName=result.name;model.Provenance=result.provenance;
-            model.AdoptGltf(task.Result);model.Select();
+            if(!model.AdoptGltf(task.Result)){go.SetActive(false);Destroy(go);AppStatus.Set("Acquired file has no mesh geometry");if(fabricated)FabricationStation.Instance?.Fail("Model had no geometry");yield break;}
+            // A finished background job must not take the selection away from a part
+            // the user is editing; a click on a catalog match is an explicit choice.
+            if(!fabricated||ParametricModel.Selected==null)model.Select();
             if(fabricated&&FabricationStation.Instance!=null)
             {
                 bool restoring=WorkspaceHistory.Restoring;WorkspaceHistory.Restoring=true;
-                var size=model.GetWorldBounds().size;float fit=Mathf.Min(.27f/Mathf.Max(size.x,.000001f),.18f/Mathf.Max(size.y,.000001f),.23f/Mathf.Max(size.z,.000001f));
+                // Fit in model units (meters), independent of view zoom and part rotation.
+                var size=model.GeometryMesh().bounds.size;float fit=Mathf.Min(.27f/Mathf.Max(size.x,.000001f),.18f/Mathf.Max(size.y,.000001f),.23f/Mathf.Max(size.z,.000001f));
                 float previewHeight=size.y*fit*1000;
-                try{model.CalibrateHeight(previewHeight);model.ScaleCalibrated=false;}
+                try{model.CalibrateHeight(previewHeight,false);model.ScaleCalibrated=false;}
                 finally{WorkspaceHistory.Restoring=restoring;}
                 model.Provenance+="; fitted pickup preview height "+previewHeight.ToString("0.#",System.Globalization.CultureInfo.InvariantCulture)+" mm, calibrate before manufacturing";
                 var b=model.GetWorldBounds();model.transform.position+=FabricationStation.Instance.OutputPosition-new Vector3(b.center.x,b.min.y,b.center.z);

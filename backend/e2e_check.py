@@ -6,7 +6,12 @@ import json
 import sys
 import urllib.request
 
-BASE = "http://127.0.0.1:8123"
+import os
+
+# Pass the backend URL as the first argument or PVR_BACKEND_URL; the project
+# backend on this PC normally runs on port 8001 (see run.ps1).
+BASE = (sys.argv[1] if len(sys.argv) > 1 else
+        os.environ.get("PVR_BACKEND_URL", "http://127.0.0.1:8001")).rstrip("/")
 
 
 def call(method: str, path: str, body: dict | None = None) -> tuple[int, bytes]:

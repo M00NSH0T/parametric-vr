@@ -11,12 +11,22 @@ namespace ParametricVR.Interaction
     {
         ParametricModel _model;ParameterDef _parameter;Vector3 _normal,_start,_pose,_planeNormal;
         double _value;float _depthOffset;
+        // +1 on an outer cylindrical wall, -1 inside a bore/hole: there the surface
+        // normal points toward the axis, so pulling along it must shrink the diameter.
+        double _radialSign=1;
         public bool Begin(Vector3 point,Vector3 normal)
         {
             _model=GetComponent<ParametricModel>();if(_model.IsLocked||AssemblySystem.IsSimulating)return false;
             _normal=_model.transform.InverseTransformDirection(normal).normalized;
             _parameter=Choose(_model,_model.transform.InverseTransformPoint(point),_normal);
             if(_parameter==null){AppStatus.Set("This surface has no supported parametric dimension; use a dimension grip or materialize/edit the CAD definition");return false;}
+            _radialSign=1;
+            if(_parameter.name.Contains("diameter"))
+            {
+                var local=_model.transform.InverseTransformPoint(point);
+                var radial=Vector3.ProjectOnPlane(local-AxisCenter(_model,_parameter,local),Vector3.up);
+                if(radial.sqrMagnitude>1e-12f&&Vector3.Dot(radial,_normal)<0)_radialSign=-1;
+            }
             _model.Select();WorkspaceHistory.Record();_value=_parameter.value;_pose=_model.transform.position;_depthOffset=0;
             UI.DimensionInput.Focus(_model,_parameter.name);
             _start=PointerManager.NearDragging&&RigRefs.RightHand!=null?RigRefs.RightHand.position:point;
@@ -49,6 +59,16 @@ namespace ParametricVR.Interaction
             if(Mathf.Abs(normal.x)>Mathf.Abs(normal.z))return p.Get("width")??p.Get("base_width")??p.Get("across_flats");
             return p.Get("depth")??p.Get("base_length")??p.Get("length");
         }
+        /// <summary>Model-local point on the axis of the cylinder a diameter parameter describes.</summary>
+        static Vector3 AxisCenter(ParametricModel model,ParameterDef parameter,Vector3 point)
+        {
+            if(parameter.name.StartsWith("feature_"))
+            {
+                var prefix=parameter.name.Substring(0,parameter.name.Length-"diameter".Length);
+                return new Vector3(-model.Params.Meters(prefix+"x"),point.y,-model.Params.Meters(prefix+"y"));
+            }
+            var center=model.GeometryMesh().bounds.center;center.y=point.y;return center;
+        }
         public void OnDragStart(Vector3 point){}
         public void OnDrag(Vector3 point,Ray ray)
         {
@@ -64,7 +84,7 @@ namespace ParametricVR.Interaction
         public void ApplyDisplacement(Vector3 worldDelta)
         {
             var local=_model.transform.InverseTransformVector(worldDelta);
-            double gain=_parameter.name.Contains("diameter")?2:1;
+            double gain=_parameter.name.Contains("diameter")?2*_radialSign:1;
             double value=_value+Vector3.Dot(local,_normal)/UnitsUtil.ToMeters(1,_parameter.unit)*gain;
             _model.SetParameter(_parameter.name,value);
             // Centered width/depth edits preserve the opposing planar face.

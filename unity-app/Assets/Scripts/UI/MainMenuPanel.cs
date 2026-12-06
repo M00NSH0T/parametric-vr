@@ -72,7 +72,7 @@ namespace ParametricVR.UI
             SpatialKeyboard.Open("Athena backend URL",client.baseUrl,text=>
             {
                 if(!System.Uri.TryCreate(text.Trim(),System.UriKind.Absolute,out var uri)||(uri.Scheme!="http"&&uri.Scheme!="https"))
-                {AppStatus.Set("Enter an HTTP URL including port, such as http://192.168.1.20:8000");return;}
+                {AppStatus.Set("Enter an HTTP URL including port, such as http://192.168.1.236:8001");return;}
                 try{client.baseUrl=text.Trim().TrimEnd('/');System.IO.File.WriteAllText(System.IO.Path.Combine(Application.persistentDataPath,"server.txt"),client.baseUrl);StartCoroutine(client.Ping());}
                 catch(System.Exception e){AppStatus.Set("Backend setting failed: "+e.Message);}
             });

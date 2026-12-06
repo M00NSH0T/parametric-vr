@@ -56,10 +56,97 @@ def apply_operation(shape, operation, settings):
                 raise ValueError("External thread diameter must match a cylindrical surface on the source")
             envelope=Cylinder(diameter/2,settings['length'],align=(Align.CENTER,Align.CENTER,Align.MIN))
             result=(shape-envelope)+thread
+    elif operation in ("hole", "pocket", "boss"):
+        result = placed_feature(shape, operation, settings)
     else:
         raise ValueError("Unsupported CAD operation")
     if not result.is_valid or not result.solids():
         raise ValueError("Operation did not produce a valid solid; original design retained")
+    return result
+
+
+def feature_planes(settings):
+    """Placement frames for a face-placed feature: one, or a circular pattern.
+
+    The picked point is the feature centre (count 1) or the pattern centre.
+    z points out of the picked face; x is a stable in-face direction rotated by
+    ``angle`` so slots and patterns can be clocked.
+    """
+    n = Vector(settings["nx"], settings["ny"], settings["nz"])
+    if n.length < 1e-6:
+        raise ValueError("Feature direction is zero; pick a face again")
+    n = n.normalized()
+    ref = Vector(0, 0, 1) if abs(n.Z) < .9 else Vector(1, 0, 0)
+    x0 = ref.cross(n).normalized()
+    y0 = n.cross(x0)
+    centre = Vector(settings["x"], settings["y"], settings["z"])
+    count = max(1, int(round(settings.get("count", 1))))
+    radius = settings.get("pattern_radius", 0) if count > 1 else 0
+    base = radians(settings.get("angle", 0))
+    planes = []
+    for i in range(count):
+        a = base + 2 * pi * i / count
+        x_dir = x0 * cos(a) + y0 * sin(a)
+        origin = centre + x_dir * radius
+        planes.append(Plane(origin=origin, x_dir=x_dir if count == 1 else x0 * cos(base) + y0 * sin(base), z_dir=n))
+    return symmetric_copies(planes, settings)
+
+
+def symmetric_copies(planes, settings):
+    """Repeat feature frames around the vertical axis through (cx, cy), then mirror them across
+    x = cx and/or y = cy (mirror code 1 = X, 2 = Y, 3 = both). Same rule as AssemblySystem's
+    mate candidates, which must find every copy."""
+    cx, cy = settings.get("cx", 0), settings.get("cy", 0)
+    repeat = max(1, int(round(settings.get("repeat", 1))))
+    code = int(round(settings.get("mirror", 0)))
+
+    def turn(v, a, about=None):
+        x, y = (v.X - cx, v.Y - cy) if about else (v.X, v.Y)
+        x, y = x * cos(a) - y * sin(a), x * sin(a) + y * cos(a)
+        return Vector(x + cx, y + cy, v.Z) if about else Vector(x, y, v.Z)
+
+    def flip(v, axis, point=False):
+        if axis == 0:
+            return Vector(2 * cx - v.X if point else -v.X, v.Y, v.Z)
+        return Vector(v.X, 2 * cy - v.Y if point else -v.Y, v.Z)
+
+    copies = [Plane(origin=turn(p.origin, 2 * pi * k / repeat, True), x_dir=turn(p.x_dir, 2 * pi * k / repeat),
+                    z_dir=turn(p.z_dir, 2 * pi * k / repeat)) for k in range(repeat) for p in planes]
+    for axis in (0, 1):
+        if code & (1 << axis):
+            copies += [Plane(origin=flip(p.origin, axis, True), x_dir=flip(p.x_dir, axis), z_dir=flip(p.z_dir, axis)) for p in copies]
+    return copies
+
+
+def placed_feature(shape, operation, settings):
+    from build123d import Box, SlotOverall, extrude
+    bounds = shape.bounding_box()
+    reach = bounds.diagonal * 2 + 10
+    tools = []
+    for plane in feature_planes(settings):
+        if operation == "boss":
+            embed = min(1.0, settings["height"])  # overlap the face so the boss fuses
+            tool = Cylinder(settings["diameter"] / 2, settings["height"] + embed, align=(Align.CENTER, Align.CENTER, Align.MIN))
+            tools.append(plane * Pos(0, 0, -embed) * tool)
+            continue
+        depth = settings["depth"] if settings["depth"] > 0 else reach
+        lead = .5  # start just outside the face so coplanar cuts stay robust
+        if operation == "hole":
+            tool = Cylinder(settings["diameter"] / 2, depth + lead, align=(Align.CENTER, Align.CENTER, Align.MAX))
+        elif settings.get("rounded", 1) and settings["length"] > settings["width"]:
+            tool = extrude(SlotOverall(settings["length"], settings["width"]), amount=-(depth + lead))
+        else:
+            tool = Box(settings["length"], settings["width"], depth + lead, align=(Align.CENTER, Align.CENTER, Align.MAX))
+        tools.append(plane * Pos(0, 0, lead) * tool)
+    before = shape.volume
+    result = shape
+    for tool in tools:
+        result = result + tool if operation == "boss" else result - tool
+    if operation == "boss":
+        if len(result.solids()) != 1:
+            raise ValueError("The boss must touch the part; pick a point on a face")
+    elif abs(result.volume - before) < 1e-6:
+        raise ValueError("The cut does not reach the part; pick a point on a face")
     return result
 
 

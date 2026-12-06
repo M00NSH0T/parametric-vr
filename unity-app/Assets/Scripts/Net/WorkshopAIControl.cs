@@ -26,7 +26,12 @@ namespace ParametricVR.Net
             while(true)
             {
                 var pending=_results.ToArray();
-                string json=JsonConvert.SerializeObject(new{snapshot=Snapshot(),results=pending});
+                string json=null;
+                // An exception here would end this coroutine and silently disconnect the
+                // MCP bridge for the rest of the session; skip one beat instead.
+                try{json=JsonConvert.SerializeObject(new{snapshot=Snapshot(),results=pending});}
+                catch(Exception e){Debug.LogWarning("Runtime snapshot failed: "+e.Message);json=null;}
+                if(json==null||BackendClient.Instance==null||string.IsNullOrEmpty(BackendClient.Instance.baseUrl)){yield return new WaitForSeconds(2);continue;}
                 using(var request=new UnityWebRequest(BackendClient.Instance.baseUrl.TrimEnd('/')+"/runtime/"+RuntimeId+"/poll","POST"))
                 {
                     request.uploadHandler=new UploadHandlerRaw(Encoding.UTF8.GetBytes(json));request.downloadHandler=new DownloadHandlerBuffer();request.SetRequestHeader("Content-Type","application/json");request.timeout=8;
@@ -83,6 +88,7 @@ namespace ParametricVR.Net
             {
                 case "create_local":ParametricModel.CreateLocal((string)data["template"],WorkspaceState.SpawnPoint());break;
                 case "select":break;
+                case "delete":MainMenuPanel.DeleteSelected();yield return null;break;
                 case "units":DisplayUnits.Set((string)data["system"]);break;
                 case "calibrate":
                     if(model.IsRemote||!string.IsNullOrEmpty(model.TemplateId)||AssemblySystem.IsSimulating)throw new InvalidOperationException("Pause physics and select an imported/acquired reference; exact CAD uses its own parameters");
@@ -98,7 +104,10 @@ namespace ParametricVR.Net
                     ModelResponse remote=null;string importError=null;
                     yield return ServiceClient.Call<ModelResponse>("GET","/cad/models/"+(string)data["model_id"],null,r=>remote=r,e=>importError=e,180);
                     if(remote==null)throw new InvalidOperationException(importError??"CAD model could not be loaded");
-                    yield return BackendClient.Instance.SpawnRemoteModel(remote);break;
+                    ParametricModel imported=null;
+                    yield return BackendClient.Instance.SpawnRemoteModel(remote,created=>imported=created);
+                    if(imported==null)throw new InvalidOperationException(AppStatus.Current);
+                    result(new{model_id=imported.InstanceId,remote_id=imported.RemoteId,name=imported.DisplayName});break;
                 case "dimension":
                     if(!DimensionInput.TryApply(model,(string)data["parameter"],((double)data["value"]).ToString("R",CultureInfo.InvariantCulture)+" "+(string)data["unit"],out string message))throw new InvalidOperationException(message);
                     float deadline=Time.realtimeSinceStartup+150;
@@ -112,7 +121,16 @@ namespace ParametricVR.Net
                 case "cad_feature":
                     var panel=CadToolsPanel.Instance;if(panel.Busy)throw new InvalidOperationException("A CAD feature is already running");
                     panel.Settings=data["feature"].ToObject<CadOperationRequest>();panel.Settings.internalThread=(bool?)data["feature"]["internal"]??false;
-                    panel.Apply((string)data["feature"]["operation"]);while(panel.Busy)yield return null;
+                    string featureOp=(string)data["feature"]["operation"];
+                    if(CadToolsPanel.IsPlaced(featureOp)){panel.Settings.hole_diameter_mm=panel.Settings.diameter_mm;panel.Settings.slot_length_mm=panel.Settings.length_mm;}
+                    if(data["world_point_m"]!=null&&data["world_point_m"].Type!=JTokenType.Null)
+                    {
+                        // Same path as the controller: a world-space surface pick on the part.
+                        var normal=Vector(data["world_normal"]);if(normal.sqrMagnitude<.1f)throw new ArgumentException("world_normal must be nonzero");
+                        panel.PlaceAt(model,featureOp,Vector(data["world_point_m"]),normal.normalized);
+                    }
+                    else panel.Apply(featureOp);
+                    while(panel.Busy)yield return null;
                     if(!panel.LastSucceeded)throw new InvalidOperationException(panel.LastError??AppStatus.Current);break;
                 case "hardware":
                     var before=ParametricModel.Selected;HardwareLibraryPanel.Instance.InsertById((string)data["part_id"]);while(HardwareLibraryPanel.Instance.Busy)yield return null;
@@ -124,12 +142,27 @@ namespace ParametricVR.Net
                     var a=Model((string)data["moving_id"]);var b=Model((string)data["target_id"]);
                     if(a==b)throw new ArgumentException("Mate needs two different parts");
                     var na=Vector(data["moving_normal"]);var nb=Vector(data["target_normal"]);if(na.sqrMagnitude<.1f||nb.sqrMagnitude<.1f)throw new ArgumentException("Mating normals must be nonzero");
-                    AssemblySystem.BeginMate((string)data["kind"]);AssemblySystem.Pick(a,Vector(data["moving_point_m"]),na);AssemblySystem.Pick(b,Vector(data["target_point_m"]),nb);
+                    string mateKind=(string)data["kind"]??"auto";
+                    if(Array.IndexOf(new[]{"auto","planar","revolute","slider","cylindrical"},mateKind)<0)throw new ArgumentException("Unsupported mate kind");
+                    AssemblySystem.BeginMate(mateKind);AssemblySystem.Pick(a,Vector(data["moving_point_m"]),na);AssemblySystem.Pick(b,Vector(data["target_point_m"]),nb);
                     if(AssemblySystem.PickingMate)throw new InvalidOperationException(AppStatus.Current);break;
                 case "drive":
                     var link=AssemblySystem.Driven(model);if(link==null)throw new InvalidOperationException("Part needs a revolute/slider joint first");
-                    string mode=(string)data["mode"];if(mode!="off"&&(mode=="linear")!=(link.kind=="slider"))throw new InvalidOperationException("Drive type does not match joint");
-                    WorkspaceHistory.Record();link.drive=mode;link.target=(float)data["target"];link.effort=(float)data["effort"];break;
+                    string mode=(string)data["mode"];bool sliderMode=mode=="linear"||mode=="pneumatic";
+                    if(mode!="off"&&sliderMode!=(link.kind=="slider"))throw new InvalidOperationException("Drive type does not match joint: sliders take linear/pneumatic, revolutes motor/servo/thrust");
+                    float effort=(float)data["effort"];if(mode=="pneumatic"&&(effort<=0||effort>.5f))effort=RobotDrives.AutoBore(model);
+                    WorkspaceHistory.Record();link.drive=mode;link.target=(float)data["target"];link.effort=effort;
+                    result(new{drive=mode,target=link.target,effort=link.effort,piston_force_n=mode=="pneumatic"?link.target*1000*RobotDrives.PneumaticArea(link):(float?)null});break;
+                case "collision":
+                    if(data["shape"]!=null&&data["shape"].Type!=JTokenType.Null)AssemblySystem.SetCollisionShape(model,(string)data["shape"]);
+                    if(data["mechanism_contacts"]!=null&&data["mechanism_contacts"].Type!=JTokenType.Null){AssemblySystem.StopSimulation();AssemblySystem.MechanismContacts=(bool)data["mechanism_contacts"];}
+                    result(new{shape=model?.CollisionShape,mechanism_contacts=AssemblySystem.MechanismContacts});break;
+                case "vehicle":
+                    string vehicleAction=(string)data["action"];
+                    if(vehicleAction=="start"){if(!VehicleControl.Begin())throw new InvalidOperationException(AppStatus.Current);}
+                    else if(vehicleAction=="stop")VehicleControl.End();
+                    else VehicleControl.SetRemoteInput((float)data["throttle"],(float)data["steer"],(float)data["yaw"],(float)data["pitch"],(float)data["roll"],(float)data["hold_s"]);
+                    result(VehicleControl.Report());break;
                 case "anchor":
                     if(AssemblySystem.IsSimulating)throw new InvalidOperationException("Pause physics before changing anchoring or density");
                     WorkspaceHistory.Record();model.IsLocked=(bool)data["locked"];if(data["density_kg_m3"]?.Type!=JTokenType.Null&&data["density_kg_m3"]!=null)model.DensityKgM3=(float)data["density_kg_m3"];break;
@@ -139,7 +172,8 @@ namespace ParametricVR.Net
                     if(first==second||AssemblySystem.Driven(first)?.kind!="revolute"||AssemblySystem.Driven(second)?.kind!="revolute")throw new InvalidOperationException("Select two different revolute shafts");
                     WorkspaceHistory.Record();RobotDrives.AddGear(first.InstanceId,second.InstanceId,(float)data["ratio"]);var definitions=RobotDrives.Capture();var gear=definitions.First(g=>g.a==first.InstanceId&&g.b==second.InstanceId);gear.max_torque=(float)data["max_torque_nm"];RobotDrives.Restore(definitions);break;
                 case "physics":
-                    switch((string)data["action"]){case "run":if(!AssemblySystem.IsSimulating)AssemblySystem.StartSimulation();if(!AssemblySystem.IsSimulating)throw new InvalidOperationException(AppStatus.Current);break;case "pause":AssemblySystem.StopSimulation();break;case "reset":AssemblySystem.ResetSimulation();break;case "demo":RoboticsPanel.CreateDemo();break;case "record":RobotDrives.ToggleRecording();break;}break;
+                    switch((string)data["action"]){case "run":if(!AssemblySystem.IsSimulating)AssemblySystem.StartSimulation();if(!AssemblySystem.IsSimulating)throw new InvalidOperationException(AppStatus.Current);break;case "pause":AssemblySystem.StopSimulation();break;case "reset":AssemblySystem.ResetSimulation();break;case "demo":RoboticsPanel.CreateDemo();break;case "record":RobotDrives.ToggleRecording();break;case "gravity_on":case "gravity_off":AssemblySystem.StopSimulation();AssemblySystem.Gravity=(string)data["action"]=="gravity_on";break;}
+                    result(new{running=AssemblySystem.IsSimulating,gravity=AssemblySystem.Gravity,mechanism_contacts=AssemblySystem.MechanismContacts,status=AppStatus.Current});break;
                 case "workspace":
                     switch((string)data["action"]){case "save":WorkspaceState.Save();break;case "load":WorkspaceState.Load();break;case "undo":WorkspaceHistory.Undo();break;case "redo":WorkspaceHistory.Redo();break;case "view_1_to_1":WorkspaceState.ResetView();break;}break;
                 case "export":
@@ -152,12 +186,16 @@ namespace ParametricVR.Net
                     result(new{path,bytes=new System.IO.FileInfo(path).Length});break;
                 case "analysis":
                     if(!model.IsCurrent)throw new InvalidOperationException("CAD rebuild is pending");
-                    var settings=((JObject)data["settings"]).ToObject<EngineeringRequest>();settings.mesh=MeshData.FromMesh(model.GeometryMesh());settings.kind=(string)data["kind"];settings.revision=model.Revision;
+                    var settingsJson=(JObject)data["settings"];
+                    var settings=settingsJson.ToObject<EngineeringRequest>();settings.mesh=MeshData.FromMesh(model.GeometryMesh());settings.kind=(string)data["kind"];settings.revision=model.Revision;
+                    // A named material supplies E and Poisson unless the caller set them explicitly.
+                    if(!string.IsNullOrEmpty(settings.material)){if(settingsJson["young_pa"]==null)settings.young_pa=null;if(settingsJson["poisson"]==null)settings.poisson=null;}
                     EngineeringJob job=null;string analysisError=null;yield return ServiceClient.Call<EngineeringJob>("POST","/analysis",settings,r=>job=r,e=>analysisError=e);
                     if(job==null)throw new InvalidOperationException(analysisError??"Analysis submission failed");result(new{job_id=job.job_id,status=job.status});break;
                 case "acquisition":
                     var camera=AcquisitionPanel.Instance;if(camera.Busy)throw new InvalidOperationException("Acquisition is already busy");
                     string cameraAction=(string)data["action"];
+                    int capturedBefore=camera.State?.captured_angles?.Length??0;
                     if(cameraAction=="resume"&&!string.IsNullOrEmpty((string)data["session_id"]))camera.ResumeJob((string)data["session_id"]);else camera.Command(cameraAction,(string)data["query"]??"");
                     if(cameraAction=="reconstruct")
                     {
@@ -168,6 +206,8 @@ namespace ParametricVR.Net
                     while(camera.Busy)yield return null;
                     if(cameraAction!="stop"&&camera.State==null)throw new InvalidOperationException(AppStatus.Current);
                     if(cameraAction=="search"&&camera.State?.search_status!="completed")throw new InvalidOperationException(AppStatus.Current);
+                    // Capture returns early when the camera is not ready; report that, not success.
+                    if(cameraAction=="capture"&&(camera.State?.captured_angles?.Length??0)<=capturedBefore)throw new InvalidOperationException(AppStatus.Current);
                     if(cameraAction=="resume"&&!string.IsNullOrEmpty((string)data["session_id"])&&camera.State?.session_id!=(string)data["session_id"])throw new InvalidOperationException(AppStatus.Current);
                     result(new{session=camera.State,status=AppStatus.Current,printer_progress=FabricationStation.Instance?.Progress});break;
                 case "robotics":

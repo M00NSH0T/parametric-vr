@@ -35,6 +35,7 @@ namespace ParametricVR.Core
             gameObject.AddComponent<DirectEditHandles>();
             gameObject.AddComponent<AssemblySystem>();
             gameObject.AddComponent<RobotDrives>();
+            gameObject.AddComponent<VehicleControl>();
             gameObject.AddComponent<HolographicWorkspace>();
             gameObject.AddComponent<ControllerToolbelt>();
             gameObject.AddComponent<ThumbstickDimensionEditor>();
@@ -47,8 +48,8 @@ namespace ParametricVR.Core
             var overridePath = Path.Combine(Application.persistentDataPath, "server.txt");
             if (File.Exists(overridePath))
             {
-                var text = File.ReadAllText(overridePath).Trim();
-                if (!string.IsNullOrEmpty(text))
+                var text = File.ReadAllText(overridePath).Trim().TrimEnd('/');
+                if (System.Uri.TryCreate(text, System.UriKind.Absolute, out var uri) && (uri.Scheme == "http" || uri.Scheme == "https"))
                 {
                     serverUrl = text;
                     Debug.Log($"[ParametricVR] Server URL overridden from server.txt: {serverUrl}");

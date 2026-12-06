@@ -58,7 +58,10 @@ namespace ParametricVR.Parametric
             float wall = p.Meters("wall_thickness");
 
             float baseH = Mathf.Max(0.003f, totalH * 0.02f);
-            float bowlH = Mathf.Max(0.02f, totalH - stemH - baseH);
+            // Same rule as the backend solid: the stem never pushes the glass past
+            // its stated total height, and the bowl keeps at least 20 mm.
+            stemH = Mathf.Min(stemH, totalH - baseH - 0.02f);
+            float bowlH = totalH - stemH - baseH;
             float bowlStart = baseH + stemH;
             float bellyY = bowlStart + bowlH * 0.35f;
 

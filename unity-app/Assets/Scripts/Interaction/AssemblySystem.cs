@@ -44,40 +44,111 @@ namespace ParametricVR.Interaction
         {
             center=Vector3.zero; axis=Vector3.up; radius=0;hole=false;
             var mesh=model.GeometryMesh(); if(mesh==null) return false;
-            center=mesh.bounds.center;
-            var p=model.Params; ParameterDef dimension=p.Get("inner_diameter")??p.Get("bore_diameter");
-            if(dimension!=null) hole=true;
-            else dimension=p.Get("diameter") ?? p.Get("thread_diameter");
-            // Structured CAD holes retain their parameter names in the shared contract.
-            float closest=float.MaxValue;
+            var bc=mesh.bounds.center;
+            var p=model.Params;
+            // Every cylindrical surface the parameters describe is a candidate; the
+            // picked point chooses the one whose surface it lies closest to.
+            float best=float.MaxValue;bool found=false;
+            Vector3 c0=Vector3.zero,a0=Vector3.up;float r0=0;bool h0=false;
+            void Consider(Vector3 c,Vector3 ax,float r,bool isHole)
+            {
+                if(r<=0||ax.sqrMagnitude<1e-8f)return;ax=ax.normalized;
+                float score=Mathf.Abs(Vector3.ProjectOnPlane(point-c,ax).magnitude-r);
+                if(score<best){best=score;c0=c;a0=ax;r0=r;h0=isHole;found=true;}
+            }
+            float D(ParameterDef d)=>UnitsUtil.ToMeters(d.value,d.unit);
+            var inner=p.Get("inner_diameter")??p.Get("bore_diameter");
+            if(inner!=null)Consider(bc,Vector3.up,D(inner)*.5f,true);
+            var outer=p.Get("diameter")??p.Get("thread_diameter")??p.Get("base_diameter");
+            if(outer!=null)Consider(bc,Vector3.up,D(outer)*.5f,false);
+            // Output shaft standing on top (library brushless motor).
+            var shaft=p.Get("shaft_diameter");var shaftLength=p.Get("shaft_length");
+            if(shaft!=null&&shaftLength!=null)Consider(new Vector3(bc.x,mesh.bounds.max.y-D(shaftLength)*.5f,bc.z),Vector3.up,D(shaft)*.5f,false);
+            // Structured CAD holes and bosses (features.py) are vertical in CAD Z.
             foreach(var candidate in p.parameters.Where(v=>v.name.StartsWith("feature_")&&v.name.EndsWith("_diameter")))
             {
                 var prefix=candidate.name.Substring(0,candidate.name.Length-"diameter".Length);
-                if(p.Get(prefix+"height")!=null) continue; // bosses require separate identification
-                var c=new Vector3(-p.Meters(prefix+"x"),center.y,-p.Meters(prefix+"y"));
-                float distance=Vector3.ProjectOnPlane(point-c,Vector3.up).magnitude;
-                if(distance<closest) { closest=distance; center=c; dimension=candidate;hole=true; }
+                bool boss=p.Get(prefix+"height")!=null;
+                // A boss without a z value stands on top of the part (crank pins).
+                float y=!boss?bc.y:p.Get(prefix+"z")!=null?p.Meters(prefix+"z")+p.Meters(prefix+"height")*.5f:mesh.bounds.max.y-p.Meters(prefix+"height")*.5f;
+                Consider(new Vector3(-p.Meters(prefix+"x"),y,-p.Meters(prefix+"y")),Vector3.up,D(candidate)*.5f,!boss);
             }
-            if(dimension==null) return false;
-            radius=UnitsUtil.ToMeters(dimension.value,dimension.unit)*.5f;
+            // Face-placed holes and pins (op3_hole_x ...), including bolt circles.
+            foreach(var dia in p.parameters.Where(v=>v.name.StartsWith("op")&&(v.name.EndsWith("_hole_diameter")||v.name.EndsWith("_boss_diameter"))))
+            {
+                var prefix=dia.name.Substring(0,dia.name.Length-"diameter".Length);
+                if(p.Get(prefix+"enabled") is ParameterDef on&&on.value<.5)continue;
+                bool boss=prefix.EndsWith("_boss_");
+                double V(string n,double fallback=0)=>p.Get(prefix+n)?.value??fallback;
+                var n=new Vector3((float)V("nx"),(float)V("ny"),(float)V("nz",1));if(n.sqrMagnitude<1e-8f)continue;n.Normalize();
+                var refAxis=Mathf.Abs(n.z)<.9f?new Vector3(0,0,1):new Vector3(1,0,0);
+                var x0=Vector3.Cross(refAxis,n).normalized;var y0=Vector3.Cross(n,x0);
+                int count=Mathf.Max(1,(int)Math.Round(V("count",1)));double pr=count>1?V("pattern_radius"):0,start=V("angle")*Mathf.Deg2Rad;
+                // Same copies as cad_ops_runtime.symmetric_copies: repeat around the vertical axis
+                // through (cx, cy), then mirror across x = cx and/or y = cy.
+                var placements=new List<(Vector3 point,Vector3 normal)>();
+                for(int i=0;i<count;i++)
+                {
+                    double a=start+2*Math.PI*i/count;
+                    placements.Add((new Vector3((float)V("x"),(float)V("y"),(float)V("z"))+(x0*(float)Math.Cos(a)+y0*(float)Math.Sin(a))*(float)pr,n));
+                }
+                int repeat=Mathf.Max(1,(int)Math.Round(V("repeat",1)));int mirror=(int)Math.Round(V("mirror"));
+                float cx=(float)V("cx"),cy=(float)V("cy");
+                var copies=new List<(Vector3 point,Vector3 normal)>();
+                for(int k=0;k<repeat;k++)
+                {
+                    var turn=Quaternion.AngleAxis(360f*k/repeat,Vector3.forward);var centre=new Vector3(cx,cy,0);
+                    foreach(var (pt,dir) in placements)copies.Add((centre+turn*(pt-centre),turn*dir));
+                }
+                for(int flip=0;flip<2;flip++)if((mirror&(1<<flip))!=0)
+                {
+                    int existing=copies.Count;
+                    for(int j=0;j<existing;j++)
+                    {
+                        var (pt,dir)=copies[j];
+                        if(flip==0){pt.x=2*cx-pt.x;dir.x=-dir.x;}else{pt.y=2*cy-pt.y;dir.y=-dir.y;}
+                        copies.Add((pt,dir));
+                    }
+                }
+                foreach(var (cad,cn) in copies)
+                {
+                    var ax=new Vector3(-cn.x,cn.z,-cn.y);
+                    var surface=new Vector3(-cad.x,cad.z,-cad.y)*.001f;
+                    Vector3 c;
+                    if(boss)c=surface+ax*p.Meters(prefix+"height")*.5f;
+                    else if(V("depth")>0)c=surface-ax*p.Meters(prefix+"depth")*.5f;
+                    else c=surface+ax*Vector3.Dot(bc-surface,ax);
+                    Consider(c,ax,D(dia)*.5f,!boss);
+                }
+            }
+            // Library motors and servos: their output shaft is a pin.
+            if(!string.IsNullOrEmpty(model.OutputType)&&model.ShaftDiameterMm>0)Consider(model.JointPivot,model.JointAxis,model.ShaftDiameterMm*.0005f,false);
+            if(!found)return false;
+            center=c0;axis=a0;radius=r0;hole=h0;
             return true;
         }
         public static void Pick(ParametricModel model,Vector3 worldPoint,Vector3 worldNormal)
         {
             if(!PickingMate || model==null) return;
-            if(_first==null) { _first=model;_point=worldPoint;_normal=worldNormal;AppStatus.Set("Now select the target mating surface"); return; }
+            // Keep the first pick in the moving part's own frame: the part may be
+            // grabbed or nudged before the target is chosen.
+            if(_first==null) { _first=model;_point=model.transform.InverseTransformPoint(worldPoint);_normal=model.transform.InverseTransformDirection(worldNormal).normalized;AppStatus.Set("Now select the target mating surface"); return; }
             if(model==_first) {AppStatus.Set("Choose a different part");return;}
-            var moving=_first; var a=moving.transform.InverseTransformPoint(_point); var b=model.transform.InverseTransformPoint(worldPoint);
-            var axisA=moving.transform.InverseTransformDirection(_normal).normalized;
+            var moving=_first; var a=_point; var b=model.transform.InverseTransformPoint(worldPoint);
+            var axisA=_normal;
             var axisB=model.transform.InverseTransformDirection(-worldNormal).normalized;
             string kind="fixed";
             bool ca=Cylinder(moving,a,out var ac,out var aa,out var ar,out var ah);
             bool cb=Cylinder(model,b,out var bc,out var ba,out var br,out var bh);
-            if(ca && cb && ah!=bh)
+            bool pinInBore=ca && cb && ah!=bh;
+            if(pinInBore)
             {
                 float pin=ah?br:ar, bore=ah?ar:br;
                 if(pin>bore+1e-5f) {AppStatus.Set("Pin is larger than the bore; edit the dimensions before mating");return;}
-                a=ac;b=bc;axisA=aa;axisB=ba;kind="cylindrical";
+                if(_requestedKind=="auto"||_requestedKind=="cylindrical"){a=ac;b=bc;axisA=aa;axisB=ba;kind="cylindrical";}
+                // A bore on a motor/servo output shaft turns with it but does not slide off.
+                bool Shaft(ParametricModel m)=>!string.IsNullOrEmpty(m.OutputType)||m.Params.Get("shaft_diameter")!=null;
+                if(_requestedKind=="auto"&&((!ah&&Shaft(moving))||(!bh&&Shaft(model))))kind="revolute";
             }
             if(_requestedKind=="revolute"||_requestedKind=="slider")
             {
@@ -85,12 +156,29 @@ namespace ParametricVR.Interaction
                 if(ca){a=ac;axisA=aa;}else if(moving.ComponentRole!="part"){a=moving.JointPivot;axisA=moving.JointAxis;}
                 if(cb){b=bc;axisB=ba;}else if(model.ComponentRole!="part"){b=model.JointPivot;axisB=model.JointAxis;}
             }
+            else if(_requestedKind=="cylindrical"&&!pinInBore)
+            {
+                // Requested explicitly: use detected cylinder axes where available,
+                // otherwise the picked surface normals define the shared axis.
+                kind="cylindrical";
+                if(ca){a=ac;axisA=aa;}
+                if(cb){b=bc;axisB=ba;}
+            }
+            else if(_requestedKind=="planar")
+            {
+                // Face-to-face contact: normals opposed, free to slide in the plane
+                // and turn about the normal.
+                kind="planar";
+            }
             WorkspaceHistory.Record();
             var targetAxis=model.transform.TransformDirection(axisB);
             moving.transform.rotation=Quaternion.FromToRotation(moving.transform.TransformDirection(axisA),targetAxis)*moving.transform.rotation;
             var targetPoint=model.transform.TransformPoint(b);
             if(kind=="cylindrical") targetPoint+=targetAxis*Vector3.Dot(moving.transform.TransformPoint(a)-targetPoint,targetAxis);
+            // Planar: only close the gap along the normal; keep the in-plane placement.
+            if(kind=="planar") targetPoint=moving.transform.TransformPoint(a)+targetAxis*Vector3.Dot(targetPoint-moving.transform.TransformPoint(a),targetAxis);
             moving.transform.position+=targetPoint-moving.transform.TransformPoint(a);
+            if(kind=="planar") b=model.transform.InverseTransformPoint(targetPoint);
             Mates.Add(new MateData{a=moving.InstanceId,b=model.InstanceId,kind=kind,anchorA=a,anchorB=b,axisA=axisA,axisB=axisB});
             PickingMate=false;_first=null;
             AppStatus.Set(kind+" mate engaged");
@@ -122,10 +210,51 @@ namespace ParametricVR.Interaction
             var start=_simulationStart;StopSimulation();WorkspaceHistory.Record();bool previous=WorkspaceHistory.Restoring;WorkspaceHistory.Restoring=true;
             try{WorkspaceState.Restore(start);AppStatus.Set("Robot returned to its simulation start pose");}finally{WorkspaceHistory.Restoring=previous;}
         }
+        /// <summary>When false (default), parts in one mate-connected mechanism do not collide
+        /// with each other: a connecting rod may pass the block, a wheel its chassis. Turn on for
+        /// contact-driven mechanisms such as cams and latches.</summary>
+        public static bool MechanismContacts;
+        static PhysicsMaterial _grip;
+        static PhysicsMaterial Grip=>_grip!=null?_grip:(_grip=new PhysicsMaterial("Rubber-like grip"){dynamicFriction=.8f,staticFriction=.9f,frictionCombine=PhysicsMaterialCombine.Maximum,bounciness=0});
+        static readonly string[] RoundWords={"wheel","tire","tyre","roller","pulley","disc","disk","rotor","prop"};
+        static bool UseConvex(ParametricModel model)
+        {
+            if(model.CollisionShape=="convex")return true;if(model.CollisionShape=="voxel")return false;
+            string t=model.TemplateId??"";if(t=="cylinder"||t=="tube"||t=="spur_gear"||t=="wheel"||t=="propeller")return true;
+            string n=(model.DisplayName??"").ToLowerInvariant();return RoundWords.Any(n.Contains);
+        }
+        public static void SetCollisionShape(ParametricModel model,string shape)
+        {
+            if(model==null)return;StopSimulation();WorkspaceHistory.Record();model.CollisionShape=shape;
+            AppStatus.Set(model.DisplayName+" contact: "+(shape=="auto"?(UseConvex(model)?"auto (convex, rolls)":"auto (voxels)"):shape));
+        }
+        static float MeshVolume(Mesh mesh)
+        {
+            var v=mesh.vertices;var t=mesh.triangles;double sum=0;
+            for(int i=0;i<t.Length;i+=3)sum+=Vector3.Dot(v[t[i]],Vector3.Cross(v[t[i+1]],v[t[i+2]]));
+            float volume=(float)Math.Abs(sum/6);
+            // Reject obviously open/self-intersecting meshes (volume beyond the bounds).
+            var s=mesh.bounds.size;return volume>1e-12f&&volume<=s.x*s.y*s.z*1.001f?volume:0;
+        }
+        static void IgnoreWithinMechanisms(ParametricModel[] models)
+        {
+            var parent=models.ToDictionary(m=>m.InstanceId,m=>m.InstanceId);
+            string Find(string x){while(parent[x]!=x)x=parent[x]=parent[parent[x]];return x;}
+            foreach(var mate in Mates)if(parent.ContainsKey(mate.a)&&parent.ContainsKey(mate.b))parent[Find(mate.a)]=Find(mate.b);
+            foreach(var group in models.GroupBy(m=>Find(m.InstanceId)).Where(g=>g.Count()>1))
+            {
+                var parts=group.Select(m=>m.GetComponentsInChildren<Collider>().Where(c=>c.enabled).ToArray()).ToArray();
+                for(int i=0;i<parts.Length;i++)for(int j=i+1;j<parts.Length;j++)
+                    foreach(var a in parts[i])foreach(var b in parts[j])Physics.IgnoreCollision(a,b,true);
+            }
+        }
         public static void StartSimulation()
         {
             if(IsSimulating){StopSimulation();AppStatus.Set("Physics paused");return;}
             if(Mathf.Abs(WorkspaceState.ViewScale-1)>.001f){AppStatus.Set("Return to 1:1 before starting physics");return;}
+            // Gravity acts in room space; a tilted design space would make parts fall
+            // sideways across the workbench grid. Turning the space about vertical is fine.
+            if(Gravity&&Vector3.Angle(WorkspaceState.Models.up,Vector3.up)>1f){AppStatus.Set("Level the workspace (View 1:1) before physics with gravity");return;}
             var models=FindObjectsByType<ParametricModel>(FindObjectsSortMode.None);
             if(models.Any(m=>!m.IsCurrent)){AppStatus.Set("Wait for CAD regeneration before physics");return;}
             WorkspaceHistory.Record();
@@ -142,6 +271,16 @@ namespace ParametricVR.Interaction
                     body.mass=Mathf.Max(.001f,mesh.bounds.size.x*mesh.bounds.size.y*mesh.bounds.size.z*1250);
                     body.collisionDetectionMode=CollisionDetectionMode.ContinuousSpeculative;
                     var root=new GameObject("Contact voxels");root.transform.SetParent(model.transform,false);
+                    // Mass from the closed mesh volume (exact for watertight CAD); the
+                    // voxel count is only a fallback for open or inverted meshes.
+                    float volume=MeshVolume(mesh);
+                    if(UseConvex(model))
+                    {
+                        // Wheels, rollers, discs: a convex hull rolls; boxy voxels bump.
+                        var hull=root.AddComponent<MeshCollider>();hull.sharedMesh=mesh;hull.convex=true;hull.sharedMaterial=Grip;
+                        body.mass=Mathf.Max(.001f,(volume>0?volume:mesh.bounds.size.x*mesh.bounds.size.y*mesh.bounds.size.z*.6f)*model.DensityKgM3);
+                        body.ResetCenterOfMass();body.ResetInertiaTensor();continue;
+                    }
                     var points=mesh.vertices;var faces=mesh.triangles;var bounds=mesh.bounds;
                     float cell=bounds.size.MaxComponent()/12;
                     var cells=new Vector3Int(Mathf.Max(2,Mathf.CeilToInt(bounds.size.x/cell)),Mathf.Max(2,Mathf.CeilToInt(bounds.size.y/cell)),Mathf.Max(2,Mathf.CeilToInt(bounds.size.z/cell)));
@@ -183,7 +322,7 @@ namespace ParametricVR.Interaction
                         box.size=Vector3.Scale(new Vector3(nx,ny,nz),spacing);box.contactOffset=Mathf.Max(.00001f,Mathf.Min(spacing.x,Mathf.Min(spacing.y,spacing.z))*.02f);
                     }
                     if(count==0) throw new InvalidOperationException(model.DisplayName+": no solid cells in the contact preview; check closed geometry and thickness");
-                    body.mass=Mathf.Max(.001f,count*spacing.x*spacing.y*spacing.z*model.DensityKgM3);
+                    body.mass=Mathf.Max(.001f,(volume>0?volume:count*spacing.x*spacing.y*spacing.z)*model.DensityKgM3);
                     model.GetComponent<MeshCollider>().enabled=false;
                     body.ResetCenterOfMass();body.ResetInertiaTensor();
                 }
@@ -204,13 +343,16 @@ namespace ParametricVR.Interaction
                     joint.axis=mate.axisA;joint.secondaryAxis=Vector3.Cross(mate.axisA,Mathf.Abs(mate.axisA.y)<.9f?Vector3.up:Vector3.right).normalized;
                     joint.xMotion=mate.kind=="cylindrical"?ConfigurableJointMotion.Free:mate.kind=="slider"?ConfigurableJointMotion.Limited:ConfigurableJointMotion.Locked;
                     if(mate.kind=="slider")joint.linearLimit=new SoftJointLimit{limit=mate.stroke*.5f};
-                    joint.yMotion=joint.zMotion=ConfigurableJointMotion.Locked;
-                    joint.angularXMotion=mate.kind=="cylindrical"?ConfigurableJointMotion.Free:ConfigurableJointMotion.Locked;
+                    // Planar: joint X is the contact normal (locked); the two in-plane axes slide.
+                    joint.yMotion=joint.zMotion=mate.kind=="planar"?ConfigurableJointMotion.Free:ConfigurableJointMotion.Locked;
+                    joint.angularXMotion=mate.kind=="cylindrical"||mate.kind=="planar"?ConfigurableJointMotion.Free:ConfigurableJointMotion.Locked;
                     joint.angularYMotion=joint.angularZMotion=ConfigurableJointMotion.Locked;
                     joint.enableCollision=false;
                 }
+                if(!MechanismContacts)IgnoreWithinMechanisms(models);
                 foreach(var model in models){var body=model.GetComponent<Rigidbody>();if(body!=null)body.isKinematic=model.IsLocked;}
-                Physics.SyncTransforms();RobotDrives.Initialize();IsSimulating=true;AppStatus.Set("Physics running: coarse voxel contact and ideal mates. Use drive controls or grip parts to test motion.");
+                Physics.SyncTransforms();RobotDrives.Initialize();IsSimulating=true;
+                AppStatus.Set("Physics running: ideal mates, coarse contact"+(MechanismContacts?" (mated parts collide)":"; parts joined by mates pass through each other")+". Use drive controls or grip parts to test motion.");
             }
             catch(Exception e){StopSimulation();AppStatus.Set("Physics: "+e.Message);Debug.LogWarning("Physics preview could not start: "+e.Message);}
         }

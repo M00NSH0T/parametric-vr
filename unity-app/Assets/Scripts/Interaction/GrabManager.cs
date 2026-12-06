@@ -11,7 +11,7 @@ namespace ParametricVR.Interaction
         Transform _left,_right;
         Vector3 _leftOffset,_rightOffset;
         Quaternion _leftRotation,_rightRotation;
-        Vector3 _leftLast,_worldMid;
+        Vector3 _leftLast,_worldMid,_worldAxis;
         Quaternion _worldRotation;
         float _worldDistance;
         bool _navigating;
@@ -36,25 +36,39 @@ namespace ParametricVR.Interaction
                 if(!_navigating){_leftLast=RigRefs.LeftHand.position;_worldRotation=RigRefs.LeftHand.rotation;_worldDistance=0;_navigating=true;}
                 if(rightGrip)
                 {
+                    // Two controllers: magnify about the midpoint and turn the view about
+                    // the vertical, like ShapesXR's two-controller view rotation.
                     var mid=(RigRefs.LeftHand.position+RigRefs.RightHand.position)*.5f;
                     float distance=Vector3.Distance(RigRefs.LeftHand.position,RigRefs.RightHand.position);
+                    var axis=Vector3.ProjectOnPlane(RigRefs.RightHand.position-RigRefs.LeftHand.position,Vector3.up);
                     if(_worldDistance>.02f)
                     {
                         float factor=Mathf.Clamp(distance/_worldDistance,.9f,1.1f);
                         float scale=Mathf.Clamp(root.localScale.x*factor,.05f,20f);factor=scale/root.localScale.x;
                         root.position=mid+(root.position-_worldMid)*factor;root.localScale=Vector3.one*scale;
+                        var turn=Yaw(_worldAxis,axis);root.position=mid+turn*(root.position-mid);root.rotation=turn*root.rotation;
                     }
-                    _worldDistance=distance;_worldMid=mid;
+                    _worldDistance=distance;_worldMid=mid;_worldAxis=axis;
                 }
                 else
                 {
-                    var rotation=RigRefs.LeftHand.rotation*Quaternion.Inverse(_worldRotation);
+                    // One controller: carry and turn the space about the vertical only.
+                    // Full 3D hand rotation tilted the design space, which then had to be
+                    // reset before gravity physics could run.
+                    var rotation=Yaw(_worldRotation*Vector3.forward,RigRefs.LeftHand.rotation*Vector3.forward);
                     root.position=RigRefs.LeftHand.position+rotation*(root.position-_leftLast);
                     root.rotation=rotation*root.rotation;_worldDistance=0;
                 }
                 _leftLast=RigRefs.LeftHand.position;_worldRotation=RigRefs.LeftHand.rotation;
             }
             else _navigating=false;
+        }
+        /// <summary>Rotation about world up that turns one horizontal heading into another.</summary>
+        static Quaternion Yaw(Vector3 from,Vector3 to)
+        {
+            from=Vector3.ProjectOnPlane(from,Vector3.up);to=Vector3.ProjectOnPlane(to,Vector3.up);
+            if(from.sqrMagnitude<.0025f||to.sqrMagnitude<.0025f)return Quaternion.identity;
+            return Quaternion.AngleAxis(Vector3.SignedAngle(from,to,Vector3.up),Vector3.up);
         }
         void Hand(OVRInput.Controller controller,Transform hand,ref Transform grabbed,ref Vector3 offset,ref Quaternion rotation)
         {

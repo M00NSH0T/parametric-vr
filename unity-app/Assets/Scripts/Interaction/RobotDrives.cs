@@ -56,7 +56,7 @@ namespace ParametricVR.Interaction
         {WorkspaceHistory.Record();Gears.RemoveAll(g=>g.a==a&&g.b==b);Gears.Add(new GearData{a=a,b=b,ratio=Mathf.Clamp(ratio,.05f,20)});AppStatus.Set("Ideal external gear ratio added; tooth contact is not resolved");}
         public static void Initialize()
         {
-            Controllers.Clear();
+            Controllers.Clear();ThrustSigns.Clear();
             Models.Clear();foreach(var model in FindObjectsByType<ParametricModel>(FindObjectsSortMode.None))Models[model.InstanceId]=model;
             States.Clear();foreach(var gear in Gears)
             {
@@ -81,26 +81,40 @@ namespace ParametricVR.Interaction
                 var hinge=model.GetComponent<HingeJoint>();
                 if(hinge!=null)
                 {
-                    bool motor=mate.drive=="motor",servo=mate.drive=="servo";
+                    bool motor=mate.drive=="motor",servo=mate.drive=="servo",thrust=mate.drive=="thrust";
                     // Unity can report a NaN hinge angle for a freshly resting
                     // horizontal joint. Use the saved relative frame for control;
                     // an undefined diagnostic must not deadlock motor startup.
                     var limits=hinge.limits;limits.min=Mathf.Clamp(-90-mate.angleOffset,-180,180);limits.max=Mathf.Clamp(90-mate.angleOffset,-180,180);hinge.limits=limits;hinge.useLimits=servo&&float.IsFinite(hinge.angle)&&Mathf.Abs(Position(mate))<=90;
                     hinge.useMotor=false;
-                    if(motor||servo)
+                    if(motor||servo||thrust)
                     {
                         var body=model.GetComponent<Rigidbody>();var axis=model.transform.TransformDirection(hinge.axis);
                         float inverse=InverseInertia(body,axis,model.transform.TransformPoint(hinge.anchor));
                         float speed=Vector3.Dot(body.angularVelocity-(hinge.connectedBody!=null?hinge.connectedBody.angularVelocity:Vector3.zero),axis);
-                        float target=motor?mate.target*2*Mathf.PI/60:Mathf.Clamp(Mathf.DeltaAngle(Position(mate),Mathf.Clamp(mate.target,-90,90))*5,-180,180)*Mathf.Deg2Rad;
+                        float throttle=Mathf.Clamp(mate.target/100f,-1,1);
+                        // Rotor spin is shown at a capped, visible speed (PhysX caps body spin);
+                        // thrust and drag torque below come from the throttle, not the spin.
+                        float target=motor?mate.target*2*Mathf.PI/60:thrust?throttle*VisibleRotorRpm*2*Mathf.PI/60:Mathf.Clamp(Mathf.DeltaAngle(Position(mate),Mathf.Clamp(mate.target,-90,90))*5,-180,180)*Mathf.Deg2Rad;
+                        float cap=thrust?.05f:mate.effort;
                         if(!Controllers.TryGetValue(mate.a,out var controller)||controller.mode!=mate.drive)
                         {controller=new ControllerState{mode=mate.drive};Controllers[mate.a]=controller;}
                         // Bounded integral effort lets a motor overcome static contact
                         // resistance and hold load instead of accepting a large speed error.
-                        controller.integral=motor?Mathf.Clamp(controller.integral+(target-speed)*mate.effort*2*Time.fixedDeltaTime,-mate.effort,mate.effort):0;
-                        float torque=inverse>1e-8f?Mathf.Clamp((target-speed)/(inverse*Time.fixedDeltaTime)+controller.integral,-mate.effort,mate.effort):0;
+                        controller.integral=motor?Mathf.Clamp(controller.integral+(target-speed)*cap*2*Time.fixedDeltaTime,-cap,cap):0;
+                        float torque=inverse>1e-8f?Mathf.Clamp((target-speed)/(inverse*Time.fixedDeltaTime)+controller.integral,-cap,cap):0;
                         commanded[mate.a]=torque;body.AddTorque(axis*torque,ForceMode.Force);
-                        if(hinge.connectedBody!=null&&!hinge.connectedBody.isKinematic)hinge.connectedBody.AddTorque(-axis*torque,ForceMode.Force);
+                        var frame=hinge.connectedBody;
+                        if(frame!=null&&!frame.isKinematic)frame.AddTorque(-axis*torque,ForceMode.Force);
+                        if(thrust)
+                        {
+                            // Lumped rotor: thrust = |throttle| x max thrust along the rotor axis
+                            // (pointing up at start), drag torque = thrust x torque arm on the frame.
+                            float force=Mathf.Abs(throttle)*mate.effort;var dir=ThrustDirection(mate,axis);
+                            body.AddForceAtPosition(dir*force,model.transform.TransformPoint(hinge.anchor),ForceMode.Force);
+                            if(frame!=null&&!frame.isKinematic)frame.AddTorque(-Mathf.Sign(mate.target)*axis*force*RotorTorqueArm,ForceMode.Force);
+                            commanded[mate.a]=force;
+                        }
                     }
                 }
                 var slider=model.GetComponent<ConfigurableJoint>();
@@ -109,6 +123,7 @@ namespace ParametricVR.Interaction
                     slider.linearLimit=new SoftJointLimit{limit=mate.stroke*.5f};
                     slider.xDrive=new JointDrive{positionSpring=mate.drive=="linear"?200:0,positionDamper=mate.drive=="linear"?20:0,maximumForce=mate.effort};
                     slider.targetPosition=new Vector3(-Mathf.Clamp(mate.target,-mate.stroke*.5f,mate.stroke*.5f),0,0);
+                    if(mate.drive=="pneumatic"){slider.xDrive=new JointDrive();commanded[mate.a]=Pneumatic(mate,model);}
                 }
             }
             foreach(var state in States)
@@ -167,6 +182,46 @@ namespace ParametricVR.Interaction
                 if(_time>=1800)EndRecording();
             }catch(Exception e){EndRecording();AppStatus.Set("Motion recording stopped: "+e.Message);}
         }
+        /// <summary>Rotor spin shown on screen; PhysX caps body spin at maxAngularVelocity (80 rad/s).</summary>
+        public const float VisibleRotorRpm=600;
+        /// <summary>Rotor drag torque per newton of thrust (Q/T, m). Assumed for 5-10 inch props.</summary>
+        public const float RotorTorqueArm=.01f;
+        /// <summary>Piston speed at which the lumped supply/port model gives zero net pressure.</summary>
+        public const float PneumaticFreeSpeed=2f;
+        static readonly Dictionary<string,float> ThrustSigns=new Dictionary<string,float>();
+        public static Vector3 ThrustDirection(MateData mate,Vector3 axis)
+        {
+            if(!ThrustSigns.TryGetValue(mate.a,out float sign)){sign=Vector3.Dot(axis,Vector3.up)<-.01f?-1:1;ThrustSigns[mate.a]=sign;}
+            return axis*sign;
+        }
+        /// <summary>+1 when the rotor's drag torque on the frame points along its thrust (yaw mixing).</summary>
+        public static float RotorYawSign(MateData mate,Vector3 axis)=>-Mathf.Sign(mate.target)*Mathf.Sign(Vector3.Dot(axis,ThrustDirection(mate,axis)));
+        /// <summary>Double-acting cylinder with an ideally timed valve: supply pressure
+        /// (target, kPa gauge) on the bore area (effort = bore diameter, m) always pushes
+        /// in the direction of travel; from rest it pushes toward the farther stroke end.
+        /// Net pressure falls linearly to zero at PneumaticFreeSpeed (supply/port flow limit).
+        /// Rod-side area loss, air compressibility and valve lag are not modelled.</summary>
+        static float Pneumatic(MateData mate,ParametricModel model)
+        {
+            if(!Models.TryGetValue(mate.b,out var cylinder)||cylinder==null)return 0;
+            var body=model.GetComponent<Rigidbody>();var other=cylinder.GetComponent<Rigidbody>();if(body==null)return 0;
+            var axis=model.transform.TransformDirection(mate.axisA).normalized;
+            float speed=Vector3.Dot(body.linearVelocity-(other!=null?other.linearVelocity:Vector3.zero),axis);
+            float position=Vector3.Dot(model.transform.TransformPoint(mate.anchorA)-cylinder.transform.TransformPoint(mate.anchorB),axis);
+            float direction=Mathf.Abs(speed)>.002f?Mathf.Sign(speed):position>0?-1:1;
+            float pressure=Mathf.Max(0,mate.target)*1000f*Mathf.Max(0,1-Mathf.Abs(speed)/PneumaticFreeSpeed);
+            float force=pressure*PneumaticArea(mate)*direction;
+            body.AddForce(axis*force,ForceMode.Force);
+            if(other!=null&&!other.isKinematic)other.AddForce(-axis*force,ForceMode.Force);
+            return force;
+        }
+        /// <summary>Bore for a pneumatic piston: the piston's own diameter parameter, else 20 mm.</summary>
+        public static float AutoBore(ParametricModel piston)
+        {
+            var p=piston!=null?piston.Params:null;var d=p?.Get("diameter")??p?.Get("base_diameter")??p?.Get("outer_diameter");
+            float bore=d!=null?UnitsUtil.ToMeters(d.value,d.unit):.02f;return Mathf.Clamp(bore,.002f,.5f);
+        }
+        public static float PneumaticArea(MateData mate)=>Mathf.PI*mate.effort*mate.effort*.25f;
         static float InverseInertia(Rigidbody body,Vector3 axis,Vector3 pivot)
         {
             var visited=new HashSet<string>();var queue=new Queue<string>();var owner=body.GetComponent<ParametricModel>();

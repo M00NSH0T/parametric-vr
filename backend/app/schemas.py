@@ -29,6 +29,11 @@ class ModelResponse(BaseModel):
     name: str
     parameters: list[ParameterDef]
     glb_b64: str
+    # Library components only: density that gives the real part's mass for physics,
+    # and the assumptions behind it (e.g. estimated propeller thrust).
+    # Defaults are 0 / "" rather than null: Unity's JsonUtility reads plain fields.
+    density_kg_m3: float = 0
+    notes: str = ""
 
 
 class TranscribeResponse(BaseModel):

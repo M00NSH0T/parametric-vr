@@ -41,13 +41,27 @@ return extrude(make_face(Polyline(*points,close=True)),p['height'])-Cylinder(p['
     "tube": "return Cylinder(p['outer_diameter']/2,p['height'],align=(Align.CENTER,Align.CENTER,Align.MIN))-Cylinder(min(p['inner_diameter']/2,p['outer_diameter']/2-.5),p['height'],align=(Align.CENTER,Align.CENTER,Align.MIN))",
     "hex_prism": "return extrude(RegularPolygon(p['across_flats']/(2*cos(pi/6)),6,rotation=30),p['height'])",
     "wine_glass": """h=p['total_height']; base=p['base_diameter']/2; stem=p['stem_diameter']/2
-bh=max(3,h*.02); sh=p['stem_height']; bowl=max(20,h-sh-bh); start=bh+sh
+bh=max(3,h*.02); sh=min(p['stem_height'],h-bh-20); bowl=h-sh-bh; start=bh+sh
 r=p['bowl_diameter']/2; rim=p['rim_diameter']/2; wall=p['wall_thickness']; belly=start+bowl*.35
 profile=[(0,0),(base,0),(base*.96,bh),(stem*1.6,bh+sh*.12),(stem,bh+sh*.35),(stem,start-sh*.05),
          (stem*2.2,start+bowl*.06),(r*.85,start+bowl*.18),(r,belly),(r*.45+rim*.55,start+bowl*.7),
          (rim,bh+sh+bowl),(rim-wall,bh+sh+bowl),(max(.5,r-wall),belly),(0,start+bowl*.12)]
 return revolve(make_face(Plane.XZ*Polyline(*profile,close=True)),Axis.Z)""",
 }
+
+
+def wine_glass_constraints(v):
+    """Keep the stated total height exact and the revolve profile non-self-intersecting."""
+    foot = max(3, v['total_height'] * .02)
+    if v['stem_height'] > v['total_height'] - foot - 20:
+        raise ValueError(f"Stem height must leave at least 20 mm of bowl: at most "
+                         f"{v['total_height'] - foot - 20:g} mm for this total height")
+    if v['stem_diameter'] * 1.6 >= v['base_diameter'] * .96:
+        raise ValueError("Stem is too thick for this base diameter")
+    if v['stem_diameter'] * 2.2 >= v['bowl_diameter'] * .85:
+        raise ValueError("Stem is too thick for this bowl diameter")
+    if v['wall_thickness'] >= min(v['rim_diameter'], v['bowl_diameter']) / 2 - 1:
+        raise ValueError("Wall thickness must be smaller than the rim and bowl radius")
 
 
 def source(req):
@@ -69,5 +83,7 @@ def source(req):
             if p['name']=='pressure_angle': p['unit']='deg'
     if req.template=="tube" and values['inner_diameter']>values['outer_diameter']-1:
         raise ValueError("Tube inner diameter must be at least 1 mm smaller than outer diameter")
+    if req.template=="wine_glass":
+        wine_glass_constraints(values)
     body="\n".join("    "+line for line in BUILDERS[req.template].splitlines())
     return "from build123d import *\nfrom math import cos, sin, tan, acos, pi\nPARAMS = "+repr(params)+"\ndef build(p):\n"+body+"\n"

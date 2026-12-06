@@ -12,6 +12,14 @@ namespace ParametricVR.UI
     {
         public string operation,plane="YZ",edges="vertical",keep_side="negative";public bool linked,internalThread,left_hand;
         public float offset_mm,radius_mm=1,angle_deg=3,diameter_mm=8,pitch_mm=1.25f,length_mm=12;
+        // Face-placed hole / slot (pocket) / pin (boss). point_mm and normal are in
+        // the part's CAD frame (mm, Z-up); depth 0 cuts through all.
+        public float hole_diameter_mm=3.2f,depth_mm,width_mm=3.2f,slot_length_mm=8,height_mm=6,pattern_radius_mm,clock_deg;
+        public int count=1;public bool rounded=true;
+        public float[] point_mm=new float[3],normal={0,0,1};
+        // Copies of the whole feature around the part's vertical centre axis, and mirroring
+        // across its centre planes ("x" = left-right, "y" = front-back, "xy" = four corners).
+        public int repeat=1;public string mirror_axes="none";public float[] center_mm=new float[2];
     }
     [Serializable] public class CadCurveRequest
     {public string kind="helix";public float radius_mm=10,pitch_mm=5,turns=3,wire_diameter_mm=2,diameter_mm=8,length_mm=12;public bool left_hand;}
@@ -19,7 +27,11 @@ namespace ParametricVR.UI
     {
         public static CadToolsPanel Instance;public bool Busy{get;private set;}
         public bool LastSucceeded{get;private set;}public string LastError{get;private set;}
-        GameObject _content,_page;TextMesh _status;string _tab="Finish";
+        GameObject _content,_page;TextMesh _status;string _tab="Holes";
+        /// <summary>Face-placed feature waiting for a surface pick ("hole", "pocket", "boss"), or null.</summary>
+        public string Placing{get;private set;}
+        public static bool IsPlaced(string operation)=>operation=="hole"||operation=="pocket"||operation=="boss";
+        static string Noun(string operation)=>operation=="hole"?"hole":operation=="pocket"?"slot":"pin";
         int _unitRevision=-1;
         readonly System.Collections.Generic.Dictionary<string,UIButton> _tabs=new System.Collections.Generic.Dictionary<string,UIButton>();
         public CadOperationRequest Settings=new CadOperationRequest();public CadCurveRequest Curve=new CadCurveRequest();
@@ -29,11 +41,52 @@ namespace ParametricVR.UI
             _content=new GameObject("CAD feature tools");_content.transform.SetParent(transform,false);PanelDock.Register(_content);PanelDragHandle.Create(_content.transform,.29f);
             UI3D.Quad(_content.transform,Vector3.zero,new Vector2(.60f,.57f),UI3D.PanelColor);
             UI3D.Label(_content.transform,new Vector3(-.27f,.245f,-.003f),"CAD features",13);
-            var pages=new[]{"Finish","Symmetry","Curves"};for(int i=0;i<3;i++){string page=pages[i];_tabs[page]=UI3D.Button(_content.transform,new Vector3(-.19f+i*.19f,.183f,-.006f),new Vector2(.18f,.04f),page,()=>ShowPage(page));}
+            var pages=new[]{"Holes","Finish","Symmetry","Curves"};for(int i=0;i<pages.Length;i++){string page=pages[i];_tabs[page]=UI3D.Button(_content.transform,new Vector3(-.225f+i*.15f,.183f,-.006f),new Vector2(.14f,.04f),page=="Holes"?"Holes & pins":page,()=>ShowPage(page));}
             _status=UI3D.Label(_content.transform,new Vector3(-.27f,-.195f,-.003f),"Exact solid operations · source retained on failure",5.5f);
-            ShowPage("Finish");_content.SetActive(false);
+            ShowPage("Holes");_content.SetActive(false);
         }
         public void Toggle(){PanelDock.Toggle(_content);}
+        public void Show(string tab){if(!_content.activeSelf)PanelDock.Toggle(_content);ShowPage(tab);}
+        public void BeginPlace(string operation)
+        {
+            var model=ParametricModel.Selected;if(model==null){AppStatus.Set("Select the part to drill first");return;}
+            if(AssemblySystem.IsSimulating||model.IsLocked){AppStatus.Set("Pause physics and unlock the part first");return;}
+            AssemblySystem.PickingMate=false;DirectEditHandles.Enabled=false;Placing=operation;
+            AppStatus.Set("Point at a face of "+model.DisplayName+" and pull the trigger to place the "+Noun(operation)+" · choose another tool to cancel");
+        }
+        public void CancelPlace(){Placing=null;}
+        /// <summary>Pointer hook: consumes the click when a hole / slot / pin is waiting for a face.</summary>
+        public static bool TryPlace(ParametricModel model,Vector3 worldPoint,Vector3 worldNormal)
+        {
+            var panel=Instance;if(panel==null||panel.Placing==null||model==null)return false;
+            string operation=panel.Placing;panel.Placing=null;panel.PlaceAt(model,operation,worldPoint,worldNormal);return true;
+        }
+        /// <summary>Place a hole / slot / pin at a world-space surface point (controller pick or AI bridge).</summary>
+        public void PlaceAt(ParametricModel model,string operation,Vector3 worldPoint,Vector3 worldNormal)
+        {
+            if(Busy||model==null)return;
+            if(model!=ParametricModel.Selected)model.Select();
+            var lp=model.transform.InverseTransformPoint(worldPoint);var ln=model.transform.InverseTransformDirection(worldNormal).normalized;
+            // Hand picks are imprecise: snap to the face centre lines when close, and
+            // to a 0.5 mm grid otherwise. Every value stays editable afterwards.
+            var mesh=model.GeometryMesh();
+            if(mesh!=null)for(int axis=0;axis<3;axis++)
+            {
+                if(Mathf.Abs(ln[axis])>.5f)continue;
+                if(Mathf.Abs(lp[axis]-mesh.bounds.center[axis])<Mathf.Max(.0015f,mesh.bounds.size[axis]*.08f))lp[axis]=mesh.bounds.center[axis];
+            }
+            float Snap(float metres)=>Mathf.Round(metres*2000f)/2;
+            // glTF import maps CAD (x,y,z) to Unity (-x,z,-y); invert it for the CAD frame.
+            Settings.point_mm=new[]{Snap(-lp.x),Snap(-lp.z),Snap(lp.y)};
+            Settings.normal=new[]{Round(-ln.x),Round(-ln.z),Round(ln.y)};
+            // Copies and mirrors turn about the part's own centre, fixed now so later features
+            // that change the bounds do not move earlier copies.
+            if(mesh!=null)Settings.center_mm=new[]{Snap(-mesh.bounds.center.x),Snap(-mesh.bounds.center.z)};
+            Apply(operation);
+        }
+        static float Round(float v)=>Mathf.Abs(v)<1e-3f?0:Mathf.Round(v*1e4f)/1e4f;
+        // CAD x is Unity's local left-right and CAD y its front-back.
+        static string MirrorText(string axes)=>axes=="x"?"left-right":axes=="y"?"front-back":axes=="xy"?"4 corners":"off";
         public void ShowPage(string tab)
         {
             _tab=tab;_unitRevision=DisplayUnits.Revision;foreach(var t in _tabs)t.Value.SetSelected(t.Key==tab);
@@ -41,7 +94,19 @@ namespace ParametricVR.UI
             int n=0;void Item(string caption,Action action){int i=n++;UI3D.Button(_page.transform,new Vector3(-.143f+(i%2)*.286f,.105f-(i/2)*.065f,-.006f),new Vector2(.27f,.053f),caption,action);}
             void Number(string title,float value,string unit,Action<float> set)
             {string display=DisplayUnits.For(unit);DimensionNumpad.Prompt(title,(float)DisplayUnits.Convert(value,unit,display),display,v=>{set((float)DisplayUnits.Convert(v,display,unit));ShowPage(_tab);});}
-            if(tab=="Finish")
+            string Mm(float v)=>UnitsUtil.Format(v,"mm");
+            if(tab=="Holes")
+            {
+                Item("Drill hole",()=>BeginPlace("hole"));Item("Cut slot",()=>BeginPlace("pocket"));
+                Item("Add pin / boss",()=>BeginPlace("boss"));Item("Diameter · "+Mm(Settings.hole_diameter_mm),()=>Number("Hole / pin diameter",Settings.hole_diameter_mm,"mm",v=>Settings.hole_diameter_mm=v));
+                Item("Depth · "+(Settings.depth_mm<=0?"through":Mm(Settings.depth_mm)),()=>Number("Hole / slot depth (0 = through)",Settings.depth_mm,"mm",v=>Settings.depth_mm=Mathf.Max(0,v)));
+                Item("Slot · "+Mm(Settings.slot_length_mm)+" × "+Mm(Settings.width_mm),()=>Number("Slot length",Settings.slot_length_mm,"mm",v=>{Settings.slot_length_mm=v;Number("Slot width",Settings.width_mm,"mm",w=>Settings.width_mm=w);}));
+                Item("Pin height · "+Mm(Settings.height_mm),()=>Number("Pin / boss height",Settings.height_mm,"mm",v=>Settings.height_mm=v));
+                Item(Settings.count<=1?"Pattern · single":"Pattern · "+Settings.count+"× on r "+Mm(Settings.pattern_radius_mm),()=>Number("Bolt-circle count (1 = single)",Settings.count,"count",v=>{Settings.count=Mathf.Clamp(Mathf.RoundToInt(v),1,36);if(Settings.count>1)Number("Bolt-circle radius",Settings.pattern_radius_mm,"mm",r=>Settings.pattern_radius_mm=r);}));
+                Item(Settings.repeat<=1?"Copies around centre · 1":"Copies around centre · "+Settings.repeat+"×",()=>Number("Copies around the part centre (4 = quad arms)",Settings.repeat,"count",v=>Settings.repeat=Mathf.Clamp(Mathf.RoundToInt(v),1,12)));
+                Item("Mirror · "+MirrorText(Settings.mirror_axes),()=>{Settings.mirror_axes=Settings.mirror_axes=="none"?"x":Settings.mirror_axes=="x"?"y":Settings.mirror_axes=="y"?"xy":"none";ShowPage(_tab);});
+            }
+            else if(tab=="Finish")
             {
                 Item("Round edges",()=>Apply("fillet"));Item("Bevel edges",()=>Apply("chamfer"));
                 Item("Radius / bevel · "+UnitsUtil.Format(Settings.radius_mm,"mm"),()=>Number("Edge radius / bevel",Settings.radius_mm,"mm",v=>Settings.radius_mm=v));
@@ -67,7 +132,7 @@ namespace ParametricVR.UI
                 Item("Wire · "+UnitsUtil.Format(Curve.wire_diameter_mm,"mm"),()=>Number("Wire diameter",Curve.wire_diameter_mm,"mm",v=>Curve.wire_diameter_mm=v));
             }
         }
-        void Update(){if(_content!=null&&_content.activeSelf&&_unitRevision!=DisplayUnits.Revision)ShowPage(_tab);if(_status!=null&&_content.activeSelf)_status.text=Busy?"Building exact CAD…\nThe current design is retained until success.":_tab=="Symmetry"?"Planes use part-local axes. Linked symmetry regenerates\nfrom source dimensions; disabling removes the reflection.":_tab=="Curves"?"Thread uses diameter / pitch / length, no ISO fit class.\nCurve and feature values remain editable on the result.":"Edge scope: vertical, top, bottom or all.\nTaper follows local height; geometry may limit the angle.";}
+        void Update(){if(_content!=null&&_content.activeSelf&&_unitRevision!=DisplayUnits.Revision)ShowPage(_tab);if(_status!=null&&_content.activeSelf)_status.text=Busy?"Building exact CAD…\nThe current design is retained until success.":_tab=="Holes"?(Placing!=null?"Trigger on a face to place the "+Noun(Placing)+".\nSnaps to face centre lines and 0.5 mm.":"Drill / slot / pin, then trigger on a face. Depth 0 = through.\nAll positions and sizes stay editable as part values."):_tab=="Symmetry"?"Planes use part-local axes. Linked symmetry regenerates\nfrom source dimensions; disabling removes the reflection.":_tab=="Curves"?"Thread uses diameter / pitch / length, no ISO fit class.\nCurve and feature values remain editable on the result.":"Edge scope: vertical, top, bottom or all.\nTaper follows local height; geometry may limit the angle.";}
         public void Apply(string operation){if(!Busy){LastSucceeded=false;LastError=null;StartCoroutine(ApplyRoutine(operation));}}
         IEnumerator ApplyRoutine(string operation)
         {
@@ -83,7 +148,7 @@ namespace ParametricVR.UI
                 using(var request=new UnityEngine.Networking.UnityWebRequest(BackendClient.Instance.baseUrl+"/models/local","POST"))
                 {
                     request.uploadHandler=new UnityEngine.Networking.UploadHandlerRaw(System.Text.Encoding.UTF8.GetBytes(body));request.downloadHandler=new UnityEngine.Networking.DownloadHandlerBuffer();request.SetRequestHeader("Content-Type","application/json");request.timeout=120;yield return request.SendWebRequest();
-                    if(request.result==UnityEngine.Networking.UnityWebRequest.Result.Success)converted=JsonUtility.FromJson<ModelResponse>(request.downloadHandler.text);else AppStatus.Set("Solid conversion failed: "+request.error);
+                    if(request.result==UnityEngine.Networking.UnityWebRequest.Result.Success)converted=JsonUtility.FromJson<ModelResponse>(request.downloadHandler.text);else{LastError=BackendClient.ErrorText(request);AppStatus.Set("Solid conversion failed: "+LastError);}
                 }
                 if(converted==null){Busy=false;yield break;}
                 yield return BackendClient.Instance.ReplaceLocalWithCad(model,converted,revision);model=ParametricModel.Selected;
@@ -96,10 +161,14 @@ namespace ParametricVR.UI
             // Unity (-x,z,-y). Plane offsets must follow the same mapping.
             if(Settings.plane=="XY"||Settings.plane=="YZ"){settings.offset_mm=-settings.offset_mm;settings.keep_side=Settings.keep_side=="negative"?"positive":"negative";}
             ModelResponse result=null;
-            yield return ServiceClient.Call<ModelResponse>("POST","/cad/models/"+model.RemoteId+"/operations",new {operation=settings.operation,plane=settings.plane,offset_mm=settings.offset_mm,linked=settings.linked,keep_side=settings.keep_side,edges=settings.edges,radius_mm=settings.radius_mm,angle_deg=settings.angle_deg,diameter_mm=settings.diameter_mm,pitch_mm=settings.pitch_mm,length_mm=settings.length_mm,@internal=settings.internalThread,left_hand=settings.left_hand},r=>result=r,e=>LastError=e,180);
+            bool placed=IsPlaced(operation);
+            yield return ServiceClient.Call<ModelResponse>("POST","/cad/models/"+model.RemoteId+"/operations",new {operation=settings.operation,plane=settings.plane,offset_mm=settings.offset_mm,linked=settings.linked,keep_side=settings.keep_side,edges=settings.edges,radius_mm=settings.radius_mm,angle_deg=settings.angle_deg,
+                diameter_mm=placed?settings.hole_diameter_mm:settings.diameter_mm,pitch_mm=settings.pitch_mm,length_mm=placed?settings.slot_length_mm:settings.length_mm,@internal=settings.internalThread,left_hand=settings.left_hand,
+                point_mm=settings.point_mm,normal=settings.normal,depth_mm=settings.depth_mm,width_mm=settings.width_mm,height_mm=settings.height_mm,rounded=settings.rounded,count=settings.count,pattern_radius_mm=settings.pattern_radius_mm,clock_deg=settings.clock_deg,
+                repeat=placed?settings.repeat:1,mirror_axes=placed?settings.mirror_axes:"none",center_mm=settings.center_mm},r=>result=r,e=>LastError=e,180);
             if(result!=null&&model!=null&&model.Revision==revision)
             {
-                if(operation=="mirror"&&!settings.linked){yield return BackendClient.Instance.SpawnRemoteModel(result);var copy=ParametricModel.Selected;if(copy!=null)copy.transform.SetPositionAndRotation(model.transform.position,model.transform.rotation);}
+                if(operation=="mirror"&&!settings.linked){ParametricModel copy=null;yield return BackendClient.Instance.SpawnRemoteModel(result,created=>copy=created);if(copy!=null&&model!=null)copy.transform.SetPositionAndRotation(model.transform.position,model.transform.rotation);}
                 else yield return BackendClient.Instance.ReplaceLocalWithCad(model,result,revision);
                 LastSucceeded=ParametricModel.Selected!=null&&ParametricModel.Selected.RemoteId==result.model_id;
             }

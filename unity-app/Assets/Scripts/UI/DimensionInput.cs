@@ -35,7 +35,9 @@ namespace ParametricVR.UI
             bool length=parameter.unit=="mm"||parameter.unit=="cm"||parameter.unit=="m"||parameter.unit=="in";
             bool enteredLength=unit=="mm"||unit=="cm"||unit=="m"||unit=="in";
             if(length!=enteredLength||!length&&unit!=parameter.unit){message="Use "+parameter.unit+" for this dimension";return false;}
-            if(length)value*=MetersPerUnit(unit)/MetersPerUnit(parameter.unit);
+            // Round off conversion noise (1.5 in arrived as 38.099999999999994 mm);
+            // nine decimals keep sub-micrometre precision in any length unit.
+            if(length)value=Math.Round(value*MetersPerUnit(unit)/MetersPerUnit(parameter.unit),9);
             if(!double.IsFinite(value)||value<parameter.min-1e-8||value>parameter.max+1e-8||parameter.unit=="count"&&parameter.name!="turns"&&Math.Abs(value-Math.Round(value))>1e-8)
             {message="Allowed: "+UnitsUtil.Format(parameter.min,parameter.unit)+"–"+UnitsUtil.Format(parameter.max,parameter.unit);return false;}
             Focus(model,name);if(recordHistory)WorkspaceHistory.Record();model.SetParameter(name,value);

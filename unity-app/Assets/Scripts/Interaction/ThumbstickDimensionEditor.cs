@@ -54,7 +54,9 @@ namespace ParametricVR.Interaction
             var p=model==null?null:model.Params.Get(name);if(p==null)return false;
             string unit=DisplayUnits.For(p.unit);
             double step=unit=="in"?(coarse?1d/16:1d/64):unit=="mm"?(coarse?1:.1):unit=="cm"?(coarse?.1:.01):unit=="m"?(coarse?.001:.0001):unit=="deg"?(coarse?5:1):unit=="count"?1:p.EffectiveStep;
-            double value=DisplayUnits.Convert(p.value,p.unit,unit)+Math.Sign(direction)*step;
+            // Rounding drops binary float noise that repeated steps accumulated
+            // (60 + 0.1×n reached 80.90000000000012 in the live test).
+            double value=Math.Round(DisplayUnits.Convert(p.value,p.unit,unit)+Math.Sign(direction)*step,6);
             bool accepted=DimensionInput.TryApply(model,name,value.ToString("R",CultureInfo.InvariantCulture)+" "+unit,out string message,recordHistory);
             if(!accepted)AppStatus.Set(message);return accepted;
         }

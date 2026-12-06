@@ -214,13 +214,13 @@ These are existing examples/test cases, not universal fit or manufacturing requi
 
 **Basis:** Baseline subprocess guardrails; stronger isolation/recovery is proposed. **Sources:** [executor.py](../../backend/app/executor.py), [runner.py](../../backend/app/runner.py), [main.py](../../backend/app/main.py), [AppStatus](../../unity-app/Assets/Scripts/Core/AppStatus.cs).
 
-- **EXEC-01 — Baseline:** Validate generated source against the existing banned-token checks and execute CAD work in a separate process with a 90-second timeout, temporary job files, and captured error output.
+- **EXEC-01 — Baseline:** Validate generated source with the AST allow-list validator (imports only from `build123d`, `math`, `__future__` and named `cad_ops_runtime` helpers; no dunder or private attributes, dynamic-execution or file builtins; 200,000-character cap) and execute CAD work in a separate process with credential-like environment variables removed, a 90-second timeout, temporary job files, and captured error output. *Implementation evidence, 2026-12-05: replaced the earlier banned-token check; see [Code review fixes](REVIEW_FIXES_2026-12-05.md).*
 - **EXEC-02 — Baseline:** Surface generation, kernel validation, import, transcription, and connectivity failures without creating a success record for a rejected part. Keep working local-template operations available when the backend is unavailable.
-- **EXEC-03 — Baseline:** Describe current protection accurately: token filtering plus process separation provides guardrails and crash isolation. It is not a verified OS/container security sandbox for hostile code.
+- **EXEC-03 — Baseline:** Describe current protection accurately: AST allow-list validation, a scrubbed environment and process separation provide guardrails and crash isolation. It is not a verified OS/container security sandbox for hostile code.
 - **EXEC-04 — Proposed:** Before untrusted/public/multi-user use, define filesystem/network/resource isolation, credential separation, payload limits beyond current STEP/prompt checks, and provider/execution timeout recovery. These are implementation gaps rather than fulfilled security requirements.
 - **EXEC-05 — Proposed:** Preserve actionable complete error information for review. The current spatial status line truncates long messages; durable diagnostics and a full error-detail UI need a product decision.
 
-**Acceptance:** Reject known banned source tokens and broken CAD code, exercise execution timeout, validate server survival, and inspect the client failure state. Review permissions/isolation independently before changing the deployment threat model. Verify current HTTP responses against the API contract; consistent handling of every timeout/provider exception is not established by source inspection.
+**Acceptance:** Reject disallowed imports, attributes and builtins plus broken CAD code, exercise execution timeout, validate server survival, and inspect the client failure state. Review permissions/isolation independently before changing the deployment threat model. Verify current HTTP responses against the API contract; consistent handling of every timeout/provider exception is not established by source inspection.
 
 ## Feature 15 Build, performance, and validation
 
@@ -228,7 +228,7 @@ These are existing examples/test cases, not universal fit or manufacturing requi
 
 - **QA-01 — Baseline:** Maintain backend tests for API generation/regeneration/export, executor guardrails, dimensioned solid validity and dimensions, provider routing/clarification, STEP preview scale, and optional hinge dynamics.
 - **QA-02 — Baseline:** Support reproducible setup through `uv.lock` and Unity's package manifest/lock. Python declares `>=3.11,<3.15`; the documented simulation setup uses Python 3.12 plus the simulation extra.
-- **QA-03 — Baseline:** Retain editor Android configuration tooling for ARM64, IL2CPP, Vulkan, minimum Android API 29, required shaders, and the main scene. Verify the effective settings and Meta setup fixes in the built artifact; the menu command is not proof they were applied.
+- **QA-03 — Baseline:** Retain editor Android configuration tooling for ARM64, IL2CPP, Vulkan, minimum Android API 32 (Meta setup-tool requirement; the tooling no longer lowers it to 29), required shaders, and the main scene. Keep `PlayModeReloadGuard` so script changes never reload the domain under a live XR Simulator session. Verify the effective settings and Meta setup fixes in the built artifact; the menu command is not proof they were applied.
 - **QA-04 — Proposed:** Define a release acceptance matrix covering backend, desktop Play mode, XR Simulator, and physical Quest. Record build/version, inputs, actual results, skipped checks, and limitations.
 - **QA-05 — Proposed:** Agree frame-rate, latency, mesh-size, memory, and dimension-accuracy budgets under D08. The runtime currently requests 72 fps; no measured sustained-performance guarantee or owner-approved complexity limit is available.
 - **QA-06 — Proposed:** Add acceptance coverage for oblique controller alignment and push/pull, inferred geometric mates, general assembly physics, FEA/CFD reference problems, existing-model search/import, and search-failure-to-360-reconstruction. Define numerical tolerances and performance budgets for each; preserve the distinction between interactive approximations and completed engineering solves.
@@ -269,7 +269,7 @@ These are existing examples/test cases, not universal fit or manufacturing requi
 
 ## Feature 18 Finite element stress and strain analysis
 
-**Basis:** Owner-confirmed requirement for FEA of stress and strain, 2026-12-04. **Implementation:** a linear isotropic tetrahedral voxel FEA solver, persisted jobs and Unity input/field/probe/export UI are integrated. Analytical axial-bar and equilibrium checks pass. Nonlinear/contact and coupled assembly FEA are outside the implemented regime.
+**Basis:** Owner-confirmed requirement for FEA of stress and strain, 2026-12-04; owner request 2026-12-06 to sanity-check FEA and physics results against real benchmarks. **Implementation:** an incompatible-mode hexahedral voxel solver (replaced locking tetrahedra on 2026-12-06), an automatic grid, named materials with a safety factor, persisted jobs, and the Unity input/field/probe/export UI. **Evidence:** [engineering benchmarks](ENGINEERING_BENCHMARKS.md). Cantilever, axial-bar, plate-hole, crank-pin and drone-arm reference problems are automated, and grid convergence is shown. The tolerances used are assistant proposals pending owner approval (FEA-07). Nonlinear/contact and coupled assembly FEA are outside the implemented regime.
 
 - **FEA-01 — Owner-confirmed:** Support finite element analysis of designed parts/assemblies for stress and strain as part of the engineering workflow.
 - **FEA-02 — Proposed:** Create an analysis setup from a specific geometry/assembly revision with explicit material properties, supports, loads, units, and part/contact assumptions. Let users assign loads and supports through spatially selected geometry; detail the first supported analysis class before implementation.
@@ -283,7 +283,7 @@ These are existing examples/test cases, not universal fit or manufacturing requi
 
 ## Feature 19 Fluid dynamics
 
-**Basis:** Owner-confirmed fluid-dynamics goal, 2026-12-04. **Implementation:** D3Q19 BGK laminar external voxel flow, persisted analysis jobs and Unity vector/field controls are integrated. Flow regimes, boundary assumptions and convergence are explicit; turbulence and moving-boundary coupling are not implemented.
+**Basis:** Owner-confirmed fluid-dynamics goal, 2026-12-04. **Implementation:** D3Q19 BGK laminar external voxel flow with half-way bounce-back, a velocity inlet, a sponge-damped pressure outlet, and momentum-exchange drag with a blockage warning (2026-12-06). Persisted analysis jobs and Unity vector/field controls are integrated. **Evidence:** [engineering benchmarks](ENGINEERING_BENCHMARKS.md). Mass conservation and inflow pass; sphere drag reads high from confinement (flagged to the user). Turbulence and moving-boundary coupling are not implemented.
 
 - **CFD-01 — Owner-confirmed:** Provide fluid-dynamics analysis for user-designed geometry as part of the engineering environment.
 - **CFD-02 — Proposed:** Define a fluid domain around or within the selected geometry and specify fluid properties, boundary/initial conditions, units, and the relationship to the assembly's reference frame. Support spatial selection and visible inspection of boundaries.
@@ -401,6 +401,20 @@ Acquisition/analysis run through coroutine HTTP calls and backend jobs. Unity ow
 - **AI-MCP-03 — Proposed technical acceptance:** Provide typed tool schemas, stable scene/model identifiers, revision/pending-state inspection and explicit operation results/errors. Queued runtime actions must be acknowledged by the running Unity application before reporting success. Long jobs expose status/progress/result retrieval. Publish connection instructions and test initialization, discovery, errors and a complete AI-driven modeling/robotics scenario with the actual MCP transport.
 - **AI-MCP-04 — Proposed technical acceptance:** Limit the control interface to documented operations; do not expose arbitrary code execution, secret values or unrestricted filesystem access. Keep device camera/microphone permission and physical tracking limitations explicit. Default local MCP access should not unintentionally expose workspace control to the public network.
 
+## Feature 26 Reference mechanisms as the usability test
+
+**Status: Owner-confirmed request, 2026-12-05.** "Try to model several basic mechanisms in this tool. As you attempt to model these, figure out what's missing from the user experience. Add those features, reorganize the flow to make things still intuitive for other use cases, and move onto the next item. Iterate through the list at least twice": (1) an air motor (compressed air to rotary motion); (2) a basic microcontroller car, with motors to make it move, servos to control direction, a camera and a microcontroller; (3) a simple drone. **Owner request, 2026-12-06:** try the FEA and physics modeling while testing and sanity-check results against real benchmarks (see [engineering benchmarks](ENGINEERING_BENCHMARKS.md)).
+
+- **MECH-01 — Owner-confirmed:** The three mechanisms are working test cases for the product. Gaps found while building them are product requirements to close, and other use cases must stay intuitive after the flow is reorganized.
+- **MECH-02 — Proposed (assistant, from pass 1):** Holes, slots and pins are placed on any face by pointing. They support bolt circles, copies around the part centre (quad motor mounts) and mirroring to corners (chassis), and every placement value stays editable.
+- **MECH-03 — Proposed:** Mate detection finds pins and bores from placed features, bosses, top shafts and library motor and servo output shafts. A shaft pin in a bore becomes a revolute joint.
+- **MECH-04 — Proposed:** Ready-made parametric components for common mechanism, vehicle and drone parts carry realistic default sizes and densities, with masses checked against typical catalogue parts. Ratings shown are assumptions.
+- **MECH-05 — Proposed:** Drives include pneumatic pistons (force = pressure x bore area) and rotor thrust alongside motors, servos and linear actuators. A test-drive / flight mode maps controller sticks to throttle and steering, or to throttle, yaw, pitch and roll with attitude stabilisation, and refuses to fly when thrust cannot lift the weight.
+- **MECH-06 — Proposed:** Round parts (wheels, rollers, props) use convex collision with grippy friction. Parts joined in one mechanism do not collide with each other unless the user turns mechanism contacts on.
+- **MECH-07 — Proposed, open:** A camera-hardware FPV preview for the car, a rectangular hole pattern (board standoffs off the part centre), and a mirror-and-mate assembly shortcut were found but are not implemented.
+
+**Evidence (2026-12-06):** backend features and tests are in place, and Unity code compiles offline. **Not verified live:** none of the Unity-side MECH behaviour has run in the simulator since these edits. Pass 2 of the three mechanisms was carried out against the backend only (quad frame mount pattern, chassis corners, crank-pin and drone-arm FEA). A live pass 2 in the headset or simulator remains outstanding.
+
 ## Updated menu-quality requirements
 
 - **PLAY-06 — Owner-confirmed, 2026-12-05:** Menus must look modern and polished, like a slick professional product. Use a coherent visual system, readable spatial typography, clear grouping and selection feedback, consistent rounded surfaces, uncluttered layouts and fast controller interaction. Evaluate actual rendered results as well as code behavior. The owner's "best in class" standard remains the target, not a certification from a compile pass.
@@ -417,7 +431,7 @@ Current transport is HTTP JSON except raw WAV/STEP uploads and binary downloads.
 | `POST /models/{id}/regenerate` | `{values: {parameter_name: number}}` | 200: updated ModelResponse | 404 missing model; execution failure can return 500 |
 | `GET /models/{id}/export?format=step\|stl` | Model ID and format; default `step` | 200: file bytes, content type and attachment filename | 400 unsupported format; 404 missing model; execution failure can return 500 |
 | `POST /imports/step` | Raw STEP bytes | 200: `model/gltf-binary` bytes | 413 above 20 MiB; 422 invalid/non-displayable STEP |
-| `POST /transcribe` | Raw WAV bytes | 200: `{text}` | 501 missing OpenAI key; 400 body shorter than 100 bytes; live provider errors require further verification |
+| `POST /transcribe` | Raw WAV bytes | 200: `{text}` | 501 missing OpenAI key; 400 body shorter than 100 bytes; 413 above 25 MiB; 502 when the transcription provider fails or times out (60 s, one retry), without provider details |
 
 Framework validation may return structured `detail` arrays, while explicit API errors often use a detail string. The shared Unity service client parses string and structured validation details; individual legacy routes retain their existing error handling.
 

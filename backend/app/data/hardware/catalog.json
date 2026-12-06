@@ -13,7 +13,27 @@
       31.299999237060547
     ],
     "height_mm": 30.679999351501465,
-    "sha256": "6855b3fe182c318434dee40c2efec86dacbdc34048bcd39a3d7cf7cd406677ec"
+    "sha256": "6855b3fe182c318434dee40c2efec86dacbdc34048bcd39a3d7cf7cd406677ec",
+    "output": {
+      "type": "servo",
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        0,
+        28.7,
+        5.15
+      ],
+      "shaft_diameter_mm": 5.0,
+      "double_shaft": false,
+      "range_deg": 180,
+      "stall_torque_nm": 0.22,
+      "seconds_per_60deg": 0.1,
+      "frame": "glb_mm",
+      "note": "Output shaft located from the supplier mesh (glTF frame, mm, Y up). Speed/torque are typical assumed values for this motor class, not supplier-verified; check the product page."
+    }
   },
   {
     "id": "adafruit-2201",
@@ -29,7 +49,27 @@
       11.800000190734863
     ],
     "height_mm": 24.899999141693115,
-    "sha256": "1d92ffba6c2ad2271db85d28060931037f1fdb533f736534ce462bdce2e71ea4"
+    "sha256": "1d92ffba6c2ad2271db85d28060931037f1fdb533f736534ce462bdce2e71ea4",
+    "output": {
+      "type": "servo",
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        6.05,
+        23.4,
+        0
+      ],
+      "shaft_diameter_mm": 3.9,
+      "double_shaft": false,
+      "range_deg": 180,
+      "stall_torque_nm": 0.06,
+      "seconds_per_60deg": 0.1,
+      "frame": "glb_mm",
+      "note": "Output shaft located from the supplier mesh (glTF frame, mm, Y up). Speed/torque are typical assumed values for this motor class, not supplier-verified; check the product page."
+    }
   },
   {
     "id": "adafruit-3777",
@@ -45,7 +85,26 @@
       36.599998474121094
     ],
     "height_mm": 70.5999984741211,
-    "sha256": "c457c4533b41aff66b93870e2cd8662058e75253c84b16c1cc085d7cb690ad8c"
+    "sha256": "c457c4533b41aff66b93870e2cd8662058e75253c84b16c1cc085d7cb690ad8c",
+    "output": {
+      "type": "dc_gearmotor",
+      "axis": [
+        0,
+        0,
+        1
+      ],
+      "pivot_mm": [
+        0,
+        54.6,
+        0
+      ],
+      "shaft_diameter_mm": 5.4,
+      "double_shaft": true,
+      "no_load_rpm": 200,
+      "stall_torque_nm": 0.08,
+      "frame": "glb_mm",
+      "note": "Output shaft located from the supplier mesh (glTF frame, mm, Y up). Speed/torque are typical assumed values for this motor class, not supplier-verified; check the product page."
+    }
   },
   {
     "id": "adafruit-3802",
@@ -61,7 +120,26 @@
       22.399999618530273
     ],
     "height_mm": 30.300000190734863,
-    "sha256": "1b3f3780941f4a1d2afa4496151a573417c946a13f3230f8066249aac30d0ffd"
+    "sha256": "1b3f3780941f4a1d2afa4496151a573417c946a13f3230f8066249aac30d0ffd",
+    "output": {
+      "type": "dc_gearmotor",
+      "axis": [
+        0,
+        1,
+        0
+      ],
+      "pivot_mm": [
+        20,
+        26,
+        0
+      ],
+      "shaft_diameter_mm": 5.4,
+      "double_shaft": false,
+      "no_load_rpm": 200,
+      "stall_torque_nm": 0.1,
+      "frame": "glb_mm",
+      "note": "Output shaft located from the supplier mesh (glTF frame, mm, Y up). Speed/torque are typical assumed values for this motor class, not supplier-verified; check the product page."
+    }
   },
   {
     "id": "adafruit-3382",

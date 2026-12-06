@@ -50,7 +50,13 @@ namespace ParametricVR.Voice
                 return;
             }
             _device = Microphone.devices[0];
+            ReleaseClip();
             _clip = Microphone.Start(_device, false, MaxSeconds, SampleRate);
+            if (_clip == null)
+            {
+                AppStatus.Set("Microphone could not start");
+                return;
+            }
             _recording = true;
             AppStatus.Set("Listening... (release to generate)");
         }
@@ -58,18 +64,24 @@ namespace ParametricVR.Voice
         void StopAndSend()
         {
             _recording = false;
+            // A non-looping clip stops at MaxSeconds and then reports position 0;
+            // in that case the whole clip holds the recording.
+            bool stillRecording = Microphone.IsRecording(_device);
             int endSample = Microphone.GetPosition(_device);
             Microphone.End(_device);
+            if (!stillRecording && endSample <= 0 && _clip != null) endSample = _clip.samples;
 
             if (_clip == null || endSample <= 0)
             {
                 AppStatus.Set("Nothing recorded");
+                ReleaseClip();
                 return;
             }
 
             var samples = new float[endSample * _clip.channels];
             _clip.GetData(samples, 0);
             var wav = EncodeWav(samples, _clip.channels, SampleRate);
+            ReleaseClip();
 
             var client = BackendClient.Instance;
             if (client == null) return;
@@ -84,6 +96,20 @@ namespace ParametricVR.Voice
                 if(VoiceCommands.TryExecute(text))return;
                 StartCoroutine(client.GenerateFromPrompt(text));
             }));
+        }
+
+        // Microphone.Start allocates a new AudioClip every press; destroy it once read.
+        void ReleaseClip()
+        {
+            if (_clip != null) Destroy(_clip);
+            _clip = null;
+        }
+
+        void OnDisable()
+        {
+            if (_recording && _device != null) Microphone.End(_device);
+            _recording = false;
+            ReleaseClip();
         }
 
         static byte[] EncodeWav(float[] samples, int channels, int sampleRate)

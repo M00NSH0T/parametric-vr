@@ -69,7 +69,7 @@ PlayerSettings:
   disableDepthAndStencilBuffers: 0
   androidStartInFullscreen: 1
   androidRenderOutsideSafeArea: 1
-  androidUseSwappy: 1
+  androidUseSwappy: 0
   androidDisplayOptions: 1
   androidBlitType: 0
   androidResizeableActivity: 1
@@ -146,7 +146,6 @@ PlayerSettings:
   preloadedAssets:
   - {fileID: 11400000, guid: 8b1b00fdd27db3b4a92920f762584468, type: 2}
   - {fileID: 11400000, guid: 50fd53c75c2c92145911836810377213, type: 2}
-  - {fileID: -1750974923480526083, guid: 3ffeefde4d7a6b94baac51e3db0ef2e0, type: 2}
   metroInputSource: 0
   wsaTransparentSwapchain: 0
   m_HolographicPauseOnTrackingLoss: 1

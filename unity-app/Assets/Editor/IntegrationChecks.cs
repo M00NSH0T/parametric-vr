@@ -264,10 +264,12 @@ namespace ParametricVR.EditorTools
                         Require(acquisitionState!=null,"Saved provider test acquisition could not be resumed");
                         typeof(AcquisitionPanel).GetField("_session",libraryFields).SetValue(AcquisitionPanel.Instance,acquisitionState);
                         AcquisitionPanel.Instance.Toggle();yield return null;
+                        var existingModels=new System.Collections.Generic.HashSet<ParametricModel>(UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None));
                         UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Reject matches & generate").OnPointerClick(Vector3.zero);
                         for(int i=0;i<600&&(station.Busy||station.Progress!=100);i++)yield return new WaitForSeconds(.1f);
                         Require(!station.Busy&&station.Progress==100,"Completed Meshy job did not arrive at the fabrication station");
-                        var fabricated=ParametricModel.Selected;
+                        // Arriving results no longer steal an existing selection, so find the new part by provenance.
+                        var fabricated=UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).FirstOrDefault(m=>!existingModels.Contains(m)&&m.Provenance!=null&&m.Provenance.Contains("Meshy"));
                         Require(fabricated!=null&&fabricated.Provenance.Contains("Meshy")&&!fabricated.ScaleCalibrated,"Fabrication pickup lost its provenance or claimed unverified dimensions");
                         var pickupSize=fabricated.GetWorldBounds().size;
                         Require(pickupSize.x<=.2701f&&pickupSize.y<=.1801f&&pickupSize.z<=.2301f,"Fabrication pickup preview does not fit the printer");
@@ -309,8 +311,10 @@ namespace ParametricVR.EditorTools
                     var field=typeof(EngineeringPanel).GetField("_result",System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance);
                     for(int i=0;i<200&&field.GetValue(EngineeringPanel.Instance)==null;i++)yield return new WaitForSeconds(.1f);
                     Require(field.GetValue(EngineeringPanel.Instance)!=null,"Engineering palette did not complete its real UI analysis path");
+                    var saveStarted=DateTime.UtcNow.AddSeconds(-1);
                     UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Save analysis").OnPointerClick(Vector3.zero);
-                    Require(Directory.GetFiles(Path.Combine(Application.persistentDataPath,"exports"),"analysis-*.json").Length>0,"Analysis fields/settings were not exported from the UI");
+                    // Files left by earlier runs must not satisfy this check.
+                    Require(Directory.GetFiles(Path.Combine(Application.persistentDataPath,"exports"),"analysis-*.json").Any(f=>File.GetLastWriteTimeUtc(f)>=saveStarted),"Analysis fields/settings were not exported from the UI");
                     var privateFields=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
                     var settings=(EngineeringRequest)typeof(EngineeringPanel).GetField("_settings",privateFields).GetValue(EngineeringPanel.Instance);
                     settings.resolution=4;settings.iterations=100;

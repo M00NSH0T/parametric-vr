@@ -19,6 +19,23 @@ namespace ParametricVR.UI
         public static readonly Color Accent = new Color(.2f,.83f,.96f,1);
         public static readonly Color TextColor = new Color(0.92f, 0.94f, 0.97f, 1f);
 
+        // Panels are rebuilt often (pages, chips per revision, menus). Share one mesh per
+        // panel size and one material per color instead of leaking a new pair per quad.
+        static readonly System.Collections.Generic.Dictionary<Vector2Int,Mesh> QuadMeshes=new System.Collections.Generic.Dictionary<Vector2Int,Mesh>();
+        static readonly System.Collections.Generic.Dictionary<Color,Material> ColorMaterials=new System.Collections.Generic.Dictionary<Color,Material>();
+
+        /// <summary>Shared unlit material for a UI color. Never edit its color; ask for another.</summary>
+        public static Material ColorMaterial(Color color)
+        {
+            if(!ColorMaterials.TryGetValue(color,out var material)||material==null)
+            {
+                // Unlit/Color must be in Always Included Shaders (ProjectConfigurator does this).
+                material=new Material(Shader.Find("Unlit/Color")){color=color,name="UI "+ColorUtility.ToHtmlStringRGBA(color)};
+                ColorMaterials[color]=material;
+            }
+            return material;
+        }
+
         public static GameObject Quad(Transform parent, Vector3 localPos, Vector2 size, Color color, string name = "Quad")
         {
             var go = new GameObject(name);
@@ -26,10 +43,12 @@ namespace ParametricVR.UI
             go.transform.SetParent(parent, false);
             go.transform.localPosition = localPos;
             go.transform.localScale=new Vector3(size.x,size.y,1);
-            go.AddComponent<MeshFilter>().sharedMesh=RoundedRectangle(size,Mathf.Min(.012f,Mathf.Min(size.x,size.y)*.18f));
+            var key=new Vector2Int(Mathf.RoundToInt(size.x*10000),Mathf.RoundToInt(size.y*10000)); // 0.1 mm
+            if(!QuadMeshes.TryGetValue(key,out var mesh)||mesh==null)
+            {mesh=RoundedRectangle(size,Mathf.Min(.012f,Mathf.Min(size.x,size.y)*.18f));QuadMeshes[key]=mesh;}
+            go.AddComponent<MeshFilter>().sharedMesh=mesh;
             var r = go.AddComponent<MeshRenderer>();
-            // Unlit/Color must be in Always Included Shaders (ProjectConfigurator does this).
-            r.material = new Material(Shader.Find("Unlit/Color")) { color = color };
+            r.sharedMaterial = ColorMaterial(color);
             return go;
         }
 
@@ -87,7 +106,7 @@ namespace ParametricVR.UI
             go.transform.localPosition = localPos;
 
             var bg = Quad(go.transform, Vector3.zero, size, ButtonColor, "bg");
-            var edge=Quad(go.transform,new Vector3(0,0,.0006f),size+Vector2.one*.0014f,new Color(.15f,.21f,.29f),"edge");
+            var edge=Quad(go.transform,new Vector3(0,0,.0006f),size+Vector2.one*.0014f,UIButton.DefaultEdgeColor,"edge");
             var label = Label(go.transform, new Vector3(0, 0, -0.002f), caption, 9f, TextAnchor.MiddleCenter);
 
             var col = go.AddComponent<BoxCollider>();
@@ -121,7 +140,10 @@ namespace ParametricVR.UI
         }
         public void SetSelected(bool selected){if(_selected==selected)return;_selected=selected;Paint();}
         public void SetHover(bool hovered){_hovered=hovered;Paint();}
-        void Paint(){if(_bg!=null)_bg.material.color=_hovered||_selected?UI3D.ButtonHot:UI3D.ButtonColor;if(_edge!=null)_edge.material.color=_hovered||_selected?UI3D.Accent:new Color(.15f,.21f,.29f);}
+        public static readonly Color DefaultEdgeColor=new Color(.15f,.21f,.29f);
+        static Color EdgeColor=>DefaultEdgeColor;
+        // Swap shared materials; touching .material would clone one per button per hover.
+        void Paint(){if(_bg!=null)_bg.sharedMaterial=UI3D.ColorMaterial(_hovered||_selected?UI3D.ButtonHot:UI3D.ButtonColor);if(_edge!=null)_edge.sharedMaterial=UI3D.ColorMaterial(_hovered||_selected?UI3D.Accent:EdgeColor);}
 
         public void OnPointerClick(Vector3 worldPoint)
         {
@@ -133,7 +155,7 @@ namespace ParametricVR.UI
 
         System.Collections.IEnumerator Flash()
         {
-            _bg.material.color = UI3D.ButtonHot;
+            if(_bg!=null)_bg.sharedMaterial = UI3D.ColorMaterial(UI3D.ButtonHot);
             yield return new WaitForSeconds(0.12f);
             Paint();
         }

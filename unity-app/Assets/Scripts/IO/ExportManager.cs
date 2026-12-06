@@ -26,7 +26,7 @@ namespace ParametricVR.IO
             }
         }
         public static void ExportStl(ParametricModel model,string path)
-        {if(model==null||!model.IsCurrent)throw new InvalidOperationException("Select a current model before export");WriteBinaryStl(path,model.GetComponentsInChildren<MeshFilter>(),model.transform);}
+        {if(model==null||!model.IsCurrent)throw new InvalidOperationException("Select a current model before export");WriteBinaryStl(path,model.GeometryMesh());}
 
         public static void ExportSelectedStl()
         {
@@ -34,14 +34,11 @@ namespace ParametricVR.IO
             if (model == null) { AppStatus.Set("Select a model first"); return; }
             if(!model.IsCurrent){AppStatus.Set("CAD rebuild pending or failed; retry regeneration before exporting");return;}
 
-            var filters = model.GetComponentsInChildren<MeshFilter>();
-            if (filters.Length == 0) { AppStatus.Set("No mesh to export"); return; }
-
             string path = Path.Combine(ExportDir, SafeName(model.DisplayName) + ".stl");
             try
             {
-                WriteBinaryStl(path, filters, model.transform);
-                AppStatus.Set($"STL saved: {Path.GetFileName(path)}");
+                int triangles = WriteBinaryStl(path, model.GeometryMesh());
+                AppStatus.Set($"STL saved: {Path.GetFileName(path)} ({triangles} triangles)");
                 Debug.Log($"[ParametricVR] STL exported to {path}");
             }
             catch (Exception e)
@@ -66,37 +63,42 @@ namespace ParametricVR.IO
             string path = Path.Combine(ExportDir, SafeName(model.DisplayName) + ".step");
             client.StartCoroutine(client.DownloadExport(model.RemoteId, "step", bytes =>
             {
-                File.WriteAllBytes(path, bytes);
-                AppStatus.Set($"STEP saved: {Path.GetFileName(path)}");
+                try
+                {
+                    if (bytes == null || bytes.Length == 0) throw new IOException("backend returned an empty file");
+                    File.WriteAllBytes(path, bytes);
+                    AppStatus.Set($"STEP saved: {Path.GetFileName(path)}");
+                }
+                catch (Exception e) when (e is IOException || e is UnauthorizedAccessException)
+                {
+                    AppStatus.Set($"STEP save failed: {e.Message}");
+                }
             }));
         }
 
-        /// <summary>Binary STL, in millimeters, Y-up converted to Z-up (printer convention).</summary>
-        static void WriteBinaryStl(string path, MeshFilter[] filters, Transform root)
+        /// <summary>
+        /// Binary STL of the model's exact collision/selection geometry (all glTF
+        /// primitives combined, no helper overlays), in millimeters, CAD Z-up.
+        /// Returns the triangle count; refuses to write an empty file.
+        /// </summary>
+        static int WriteBinaryStl(string path, Mesh mesh)
         {
-            using var fs = new FileStream(path, FileMode.Create);
-            using var w = new BinaryWriter(fs);
+            if (mesh == null) throw new InvalidOperationException("model has no geometry");
+            var verts = mesh.vertices;
+            var tris = mesh.triangles;
+            if (tris.Length < 3) throw new InvalidOperationException("model has no triangles");
 
-            w.Write(new byte[80]); // header
-            uint triCount = 0;
-            foreach (var f in filters)
-                if (f.sharedMesh != null)
-                    triCount += (uint)(f.sharedMesh.triangles.Length / 3);
-            w.Write(triCount);
-
-            foreach (var f in filters)
+            var temporary = path + ".tmp";
+            using (var fs = new FileStream(temporary, FileMode.Create))
+            using (var w = new BinaryWriter(fs))
             {
-                var mesh = f.sharedMesh;
-                if (mesh == null) continue;
-                var verts = mesh.vertices;
-                var tris = mesh.triangles;
-                var toRoot = root.worldToLocalMatrix * f.transform.localToWorldMatrix;
-
-                for (int i = 0; i < tris.Length; i += 3)
+                w.Write(new byte[80]); // header
+                w.Write((uint)(tris.Length / 3));
+                for (int i = 0; i + 2 < tris.Length; i += 3)
                 {
-                    var a = ToStl(toRoot.MultiplyPoint3x4(verts[tris[i]]));
-                    var b = ToStl(toRoot.MultiplyPoint3x4(verts[tris[i + 1]]));
-                    var c = ToStl(toRoot.MultiplyPoint3x4(verts[tris[i + 2]]));
+                    var a = ToStl(verts[tris[i]]);
+                    var b = ToStl(verts[tris[i + 1]]);
+                    var c = ToStl(verts[tris[i + 2]]);
                     // Unity (left-handed) to STL (right-handed): swap winding
                     var n = Vector3.Cross(c - a, b - a).normalized;
 
@@ -107,10 +109,17 @@ namespace ParametricVR.IO
                     w.Write((ushort)0);
                 }
             }
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(temporary, path);
+            return tris.Length / 3;
         }
 
-        /// <summary>Unity meters Y-up to STL millimeters Z-up.</summary>
-        static Vector3 ToStl(Vector3 v) => new Vector3(v.x * 1000f, v.z * 1000f, v.y * 1000f);
+        /// <summary>
+        /// Unity meters (Y-up, left-handed) to CAD millimeters (Z-up, right-handed):
+        /// the inverse of the backend glTF mapping CAD (x, y, z) -> Unity (-x, z, -y),
+        /// so an STL lines up with the same part's backend STEP export.
+        /// </summary>
+        static Vector3 ToStl(Vector3 v) => new Vector3(-v.x * 1000f, -v.z * 1000f, v.y * 1000f);
 
         static void WriteVec(BinaryWriter w, Vector3 v)
         {

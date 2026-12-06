@@ -69,6 +69,7 @@ namespace ParametricVR.UI
         float _railLen;
         Transform _knob;
         TextMesh _label;
+        static Material _knobMaterial;
 
         public void Init(ParametricModel model, ParameterDef param, float railLen)
         {
@@ -84,7 +85,11 @@ namespace ParametricVR.UI
             Destroy(knobGo.GetComponent<Collider>());
             knobGo.transform.SetParent(transform, false);
             knobGo.transform.localScale = Vector3.one * 0.025f;
-            knobGo.GetComponent<MeshRenderer>().material.color = new Color(1f, 0.72f, 0.2f);
+            // Rails are rebuilt on every selection change; .material cloned a material
+            // per knob that destroying the GameObject never released.
+            if (_knobMaterial == null)
+                _knobMaterial = new Material(knobGo.GetComponent<MeshRenderer>().sharedMaterial) { color = new Color(1f, 0.72f, 0.2f) };
+            knobGo.GetComponent<MeshRenderer>().sharedMaterial = _knobMaterial;
             _knob = knobGo.transform;
 
             _label = UI3D.Label(transform, new Vector3(-_railLen / 2f, 0.028f, 0),
