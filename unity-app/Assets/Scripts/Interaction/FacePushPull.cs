@@ -18,6 +18,7 @@ namespace ParametricVR.Interaction
             _parameter=Choose(_model,_model.transform.InverseTransformPoint(point),_normal);
             if(_parameter==null){AppStatus.Set("This surface has no supported parametric dimension; use a dimension grip or materialize/edit the CAD definition");return false;}
             _model.Select();WorkspaceHistory.Record();_value=_parameter.value;_pose=_model.transform.position;_depthOffset=0;
+            UI.DimensionInput.Focus(_model,_parameter.name);
             _start=PointerManager.NearDragging&&RigRefs.RightHand!=null?RigRefs.RightHand.position:point;
             _planeNormal=RigRefs.Head!=null?RigRefs.Head.forward:Vector3.forward;
             AppStatus.Set("Push/pull "+_parameter.label+". Near: move controller; ray: drag or use thumbstick / mouse wheel for depth.");return true;
@@ -40,7 +41,7 @@ namespace ParametricVR.Interaction
             foreach(var dimension in p.parameters.Where(v=>v.name.StartsWith("feature_")&&v.name.EndsWith("_diameter")))
             {
                 var prefix=dimension.name.Substring(0,dimension.name.Length-"diameter".Length);
-                var center=new Vector3(p.Meters(prefix+"x"),point.y,-p.Meters(prefix+"y"));
+                var center=new Vector3(-p.Meters(prefix+"x"),point.y,-p.Meters(prefix+"y"));
                 float delta=Mathf.Abs(Vector3.Distance(point,center)-UnitsUtil.ToMeters(dimension.value,dimension.unit)*.5f);
                 if(delta<nearest){nearest=delta;feature=dimension;}
             }

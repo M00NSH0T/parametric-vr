@@ -7,6 +7,7 @@ namespace ParametricVR.UI
     public class SpatialKeyboard : MonoBehaviour
     {
         static SpatialKeyboard _instance;
+        public static bool IsOpen=>_instance!=null&&_instance.gameObject.activeSelf;
         string _value;TextMesh _display;Action<string> _submit;
         public static void Open(string title,string initial,Action<string> submit)
         {

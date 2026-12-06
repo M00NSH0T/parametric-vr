@@ -268,7 +268,8 @@ def reconstruct(session_id: str, req: Generate):
             images.append(f"data:{mime};base64," + base64.b64encode(image).decode())
         result = provider("POST", "https://api.meshy.ai/openapi/v2/multi-image-to-3d",
                           headers={"Authorization": f"Bearer {key}"}, json={"image_urls": images,
-                          "should_texture": False, "target_formats": ["glb"], "ai_model": os.getenv("MESHY_MODEL", "latest")})
+                          "should_texture": False, "target_formats": ["glb"], "should_remesh": True,
+                          "target_polycount": 20000, "ai_model": os.getenv("MESHY_MODEL", "latest")})
         task_id = result.get("id")
         if not task_id:
             raise HTTPException(502, "Reconstruction provider returned no task ID")

@@ -14,4 +14,6 @@ Project knowledge captured on 2026-12-04 from the available **Test VR App Setup*
 
 Treat implementation evidence and product approval separately. A feature can exist in code without being an approved requirement or having passed a headset test. Update this corpus when the owner confirms requirements or when implementation and validation change.
 
+The owner explicitly designated **[Technical requirements](TECHNICAL_REQUIREMENTS.md)** as the master document for all chat requirements and asked that it continue to guide changes. Features 23–25 now capture controller palettes/modern professional menus and robotics hardware, printer-based Meshy fabrication, on-part annotated dimensions with pull/numpad/voice editing, advanced CAD and optional linked plane symmetry, and built-in AI/MCP control. Implementation evidence and remaining limits belong in the adjacent status/report documents.
+
 The owner also confirmed complete robotic assembly testing: intelligent motor/rotor separation from imported CAD or static STL, physics-powered gears/wheels/crank mechanisms, servo motors, and actuators. See Feature 22 of the technical requirements.

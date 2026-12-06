@@ -64,3 +64,9 @@ Evaluate reachability, selection ambiguity, accidental mode changes, grasp stabi
 | Camera model discovery and 360-degree generation | Feature 20 |
 
 Revisit this reference review when choosing an interaction implementation or when the owner selects particular workflows from either application. Product guides can evolve; the review date scopes these observations.
+
+## Additional owner references, 2026-12-05
+
+The owner added Google's spatial sculpting tool (interpreted as the Tilt Brush/Open Brush interaction family), ShapeLab, controller-attached palettes and a modern professional menu standard. The project adds a hold/flick/release quick wheel, offhand pinned or floating panels, grouped tabs, visible active selection, rounded surfaces and on-part dimension editing. These are implemented project mappings, not a claim of sculpting-tool parity.
+
+Official references: [Open Brush quick tools/admin panel](https://docs.openbrush.app/user-guide/using-the-open-brush-tools-quick-tools-and-menu-panels/the-admin-panel), [Tilt Brush release notes](https://docs.openbrush.app/user-guide/tilt-brush-release-notes), [ShapeLab user guide](https://shapelabvr.com/wp-content/uploads/2022/12/shapelab-user-guide-2022-12.pdf). Owner-requested hardware/mount and printer workflows are specified in Feature 23; on-part dimensions/CAD and AI/MCP in Features 24–25 of the master requirements.

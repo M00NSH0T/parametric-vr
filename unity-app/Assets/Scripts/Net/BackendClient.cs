@@ -95,6 +95,7 @@ namespace ParametricVR.Net
                 var model=ParametricModel.CreateRemote(response.model_id,response.name,ToParameterSet(response),task.Result,previous.transform.position);
                 model.transform.rotation=previous.transform.rotation;model.InstanceId=previous.InstanceId;model.GroupId=previous.GroupId;
                 model.IsLocked=previous.IsLocked;model.ComponentRole=previous.ComponentRole;model.JointAxis=previous.JointAxis;model.JointPivot=previous.JointPivot;
+                model.HardwareId=previous.HardwareId;model.Provenance=previous.Provenance;model.ScaleCalibrated=previous.ScaleCalibrated;model.DensityKgM3=previous.DensityKgM3;
                 previous.gameObject.SetActive(false);Destroy(previous.gameObject);
                 AppStatus.Set("Exact CAD solid ready — parameter edits and STEP export enabled");
             }

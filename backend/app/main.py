@@ -8,6 +8,7 @@ import logging
 import os
 import re
 import tempfile
+from contextlib import asynccontextmanager
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -22,7 +23,8 @@ from .schemas import (GenerateRequest, ModelResponse, ParameterDef,
                       RegenerateRequest, TranscribeResponse)
 from .step_import import MAX_STEP_BYTES, step_to_glb
 from .analysis import AnalysisRequest, solve_fea, solve_cfd
-from . import jobs, acquisition, robotics
+from . import jobs, acquisition, robotics, hardware, cad_operations, runtime_control
+from .mcp_server import mcp, http_app as mcp_http_app
 from .local_cad import LocalCadRequest, source as local_cad_source
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
@@ -30,9 +32,18 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 log = logging.getLogger("parametric-vr")
 logging.basicConfig(level=logging.INFO)
 
-app = FastAPI(title="Parametric VR Backend", version="0.1.0")
+@asynccontextmanager
+async def lifespan(app):
+    async with mcp.session_manager.run():
+        yield
+
+app = FastAPI(title="Parametric VR Backend", version="0.1.0",lifespan=lifespan)
 app.include_router(acquisition.router)
 app.include_router(robotics.router)
+app.include_router(hardware.router)
+app.include_router(cad_operations.router)
+app.include_router(runtime_control.router)
+app.mount('/mcp',mcp_http_app)
 CAD_PART_PREFIX = re.compile(r"^cad part\b[\s,:.!—–-]*", re.IGNORECASE)
 
 

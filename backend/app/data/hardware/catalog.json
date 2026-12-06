@@ -1,0 +1,216 @@
+[
+  {
+    "id": "adafruit-1143",
+    "name": "Metal gear micro servo",
+    "category": "Motors",
+    "sku": "1143",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/1143%20Micro%20Servo%20-%20High%20Torque%20Metal%20Gear/1143%20Micro%20Servo%20High%20Torque%20Metal%20Gear.stl",
+    "supplier_url": "https://www.adafruit.com/product/1143",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      12.0,
+      31.299999237060547
+    ],
+    "height_mm": 30.679999351501465,
+    "sha256": "6855b3fe182c318434dee40c2efec86dacbdc34048bcd39a3d7cf7cd406677ec"
+  },
+  {
+    "id": "adafruit-2201",
+    "name": "Submicro servo SG51R",
+    "category": "Motors",
+    "sku": "2201",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/2201%20Submicro%20servo/2201%20Submicro%20Servo%20SG51R.stl",
+    "supplier_url": "https://www.adafruit.com/product/2201",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      30.100000381469727,
+      11.800000190734863
+    ],
+    "height_mm": 24.899999141693115,
+    "sha256": "1d92ffba6c2ad2271db85d28060931037f1fdb533f736534ce462bdce2e71ea4"
+  },
+  {
+    "id": "adafruit-3777",
+    "name": "TT geared motor",
+    "category": "Motors",
+    "sku": "3777",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/3777%20TT%20Motor/3777%20TT%20Motor.stl",
+    "supplier_url": "https://www.adafruit.com/product/3777",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      22.399999618530273,
+      36.599998474121094
+    ],
+    "height_mm": 70.5999984741211,
+    "sha256": "c457c4533b41aff66b93870e2cd8662058e75253c84b16c1cc085d7cb690ad8c"
+  },
+  {
+    "id": "adafruit-3802",
+    "name": "Metal gear TT motor",
+    "category": "Motors",
+    "sku": "3802",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/3802%20TT%20Motor%20Metal%20Gear/3802%20TT%20Motor%20Metal%20Gear.stl",
+    "supplier_url": "https://www.adafruit.com/product/3802",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      72.0,
+      22.399999618530273
+    ],
+    "height_mm": 30.300000190734863,
+    "sha256": "1b3f3780941f4a1d2afa4496151a573417c946a13f3230f8066249aac30d0ffd"
+  },
+  {
+    "id": "adafruit-3382",
+    "name": "Metro M4 Arduino-compatible",
+    "category": "Controllers",
+    "sku": "3382",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/3382%20Metro%20M4/3382%20Metro%20M4.stl",
+    "supplier_url": "https://www.adafruit.com/product/3382",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      71.88331842422485,
+      53.34000015258789
+    ],
+    "height_mm": 14.499999642372131,
+    "sha256": "fb429f0bbca35d66279e72df9c01f2e19506134e6e00188eaf62923e0d8a110f"
+  },
+  {
+    "id": "adafruit-3405",
+    "name": "HUZZAH32 ESP32 Feather",
+    "category": "Controllers",
+    "sku": "3405",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/3405%20ESP32%20Feather%20HUZZAH/3405%20Adafruit%20HUZZAH32%20ESP32%20Feather.stl",
+    "supplier_url": "https://www.adafruit.com/product/3405",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      51.354999244213104,
+      22.860000610351562
+    ],
+    "height_mm": 6.369999885559082,
+    "sha256": "2572ed9c80544da9cd842173e336d28c70930f137ea79d3630d37c5bf2be7cab"
+  },
+  {
+    "id": "adafruit-815",
+    "name": "PCA9685 servo driver",
+    "category": "Controllers",
+    "sku": "815",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/815%20Servo%20Driver%2016%20Channel/815%20Servo%20Driver%2016%20Channel.stl",
+    "supplier_url": "https://www.adafruit.com/product/815",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      62.230000734329224,
+      25.40000057220459
+    ],
+    "height_mm": 12.100000143051147,
+    "sha256": "1ad7a11923b4c7656264837491fe6964f4377ec674cf9c0437bbadb3b9f59541"
+  },
+  {
+    "id": "adafruit-5945",
+    "name": "PiCowbell camera board",
+    "category": "Cameras",
+    "sku": "5945",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/5945%20PiCowbell%20Camera/5945%20PiCowbell%20Camera.stl",
+    "supplier_url": "https://www.adafruit.com/product/5945",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      52.86288022994995,
+      20.31999921798706
+    ],
+    "height_mm": 7.434829235076904,
+    "sha256": "4d4c5e6a51d37ebe33c06ab6747059b6ec231857f296896e6353a3fc1ea5c392"
+  },
+  {
+    "id": "adafruit-4754",
+    "name": "BNO085 orientation sensor",
+    "category": "Sensors",
+    "sku": "4754",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/4754%20BNO085%20STEMMA%20QT/4754%20BNO085%20STEMMA%20QT.stl",
+    "supplier_url": "https://www.adafruit.com/product/4754",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      25.399999618530273,
+      22.860000610351562
+    ],
+    "height_mm": 4.53000020980835,
+    "sha256": "cd0ebf05c413b908acb0a405aa2197ae9329f91d76f3cba7117a1b5d2cb4bc20"
+  },
+  {
+    "id": "adafruit-5396",
+    "name": "VL53L4CD distance sensor",
+    "category": "Sensors",
+    "sku": "5396",
+    "source_url": "https://github.com/adafruit/Adafruit_CAD_Parts/blob/9f2a89f3d5c3491886d58cb7fe83385417563cf4/5396%20VL53L4CD%20Sensor/5396%20Adafruit%20VL53L4CD.stl",
+    "supplier_url": "https://www.adafruit.com/product/5396",
+    "license": "MIT \u2014 Adafruit CAD Parts",
+    "fidelity": "Supplier reference geometry; check product variant and physical fit",
+    "footprint_mm": [
+      25.399999618530273,
+      17.780000686645508
+    ],
+    "height_mm": 4.53000020980835,
+    "sha256": "7577fb25c047835acd3af6dce7bcd166172237db6cdbfb0e8e9338824b19e067"
+  },
+  {
+    "id": "raspberrypi-cm5",
+    "name": "Raspberry Pi Compute Module 5",
+    "category": "Controllers",
+    "sku": "CM5",
+    "source_url": "https://pip.raspberrypi.com/categories/1096-design-files",
+    "supplier_url": "https://www.raspberrypi.com/products/compute-module-5/",
+    "license": "Supplier STEP reference; cached locally, not redistributed",
+    "fidelity": "Official supplier reference geometry; check variant and fit",
+    "footprint_mm": [
+      55.0,
+      40.0
+    ],
+    "height_mm": 4.620999813079834,
+    "sha256": "6adc64e5f69b2799b65d56c94b3543bad136fa4191cadaba0aa0e49fa345598f"
+  },
+  {
+    "id": "arduino-uno-r3-pcb",
+    "name": "Arduino Uno R3 PCB reference",
+    "category": "Controllers",
+    "sku": "A000066",
+    "source_url": "https://docs.arduino.cc/hardware/uno-rev3",
+    "supplier_url": "https://store.arduino.cc/products/arduino-uno-rev3",
+    "license": "CC BY-SA 4.0 \u2014 Arduino, derivative PCB reference",
+    "fidelity": "Official PCB outline and mounting holes; 1.6 mm board proxy, components absent and curved corners approximated",
+    "footprint_mm": [
+      68.58000183105469,
+      53.34000015258789
+    ],
+    "height_mm": 1.600000023841858,
+    "mounting_holes_mm": [
+      [
+        31.750000000000007,
+        8.89,
+        3.2
+      ],
+      [
+        31.750000000000007,
+        -19.05,
+        3.2
+      ],
+      [
+        -19.049999999999997,
+        24.129999999999995,
+        3.2
+      ],
+      [
+        -20.32,
+        -24.130000000000003,
+        3.2
+      ]
+    ],
+    "sha256": "599de43d9f8a0e1474564f75c732b474fee696529cf7f0cb38ab2511b51261f3"
+  }
+]

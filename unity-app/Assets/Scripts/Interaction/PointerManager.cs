@@ -22,6 +22,7 @@ namespace ParametricVR.Interaction
         public static bool NearDragging { get; private set; }
         ParametricModel _hover;
         UIButton _hoverButton;
+        string _hoverDimensionKey="";
 
         void Awake()
         {
@@ -40,6 +41,7 @@ namespace ParametricVR.Interaction
 
         void Update()
         {
+            if(ControllerToolbelt.QuickOpen){_laser.enabled=false;return;}
             if (!TryGetRay(out var ray, out bool pressed, out bool down, out bool up))
             {
                 _laser.enabled = false;
@@ -56,6 +58,9 @@ namespace ParametricVR.Interaction
             var hover=hitSomething?hit.collider.GetComponentInParent<ParametricModel>():null;
             if(hover!=_hover){if(_hover!=null)_hover.SetHighlight(false);_hover=hover;if(_hover!=null)_hover.SetHighlight(true);}
             var button=hitSomething?hit.collider.GetComponentInParent<UIButton>():null;
+            var dimension=hitSomething?hit.collider.GetComponentInParent<DimensionFocusTarget>():null;
+            string dimensionKey=dimension!=null&&dimension.Model!=null?dimension.Model.InstanceId+":"+dimension.Parameter:"";
+            if(dimensionKey!=_hoverDimensionKey){_hoverDimensionKey=dimensionKey;if(dimension!=null&&!ThumbstickDimensionEditor.Adjusting)dimension.Focus();}
             if(button!=_hoverButton){if(_hoverButton!=null)_hoverButton.SetHover(false);_hoverButton=button;if(button!=null)button.SetHover(true);}
 
             if (RigRefs.IsXR)

@@ -21,12 +21,13 @@ namespace ParametricVR.Core
 
         public static string Format(double value, string unit)
         {
+            if(DisplayUnits.IsLength(unit)){string display=DisplayUnits.For(unit);value=DisplayUnits.Convert(value,unit,display);unit=display;}
             switch (unit)
             {
                 case "in": return FormatInches(value);
                 case "mm": return value.ToString("0.##", CultureInfo.InvariantCulture) + " mm";
                 case "deg": return value.ToString("0.#", CultureInfo.InvariantCulture) + "\u00B0";
-                case "count": return ((int)value).ToString(CultureInfo.InvariantCulture);
+                case "count": return value.ToString("0.###",CultureInfo.InvariantCulture);
                 default: return value.ToString("0.###", CultureInfo.InvariantCulture) + (string.IsNullOrEmpty(unit) ? "" : " " + unit);
             }
         }

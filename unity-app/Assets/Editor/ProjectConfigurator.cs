@@ -53,6 +53,7 @@ namespace ParametricVR.EditorTools
             // Runtime-created materials use Shader.Find, so these shaders must
             // survive build-time stripping.
             ForceIncludeShaders("Standard", "Unlit/Color", "Sprites/Default", "Unlit/Texture",
+                "ParametricVR/SpatialText",
                 "glTF/PbrMetallicRoughness", "glTF/PbrSpecularGlossiness", "glTF/Unlit");
 
             Debug.Log("[ParametricVR] Project configured. Now run the Meta XR " +

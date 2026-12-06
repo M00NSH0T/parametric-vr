@@ -26,6 +26,7 @@ namespace ParametricVR.Parametric
         public bool IsCurrent => !IsRemote || Revision == SyncedRevision;
         public bool IsLocked;
         public string Provenance = "";
+        public string HardwareId = "";
         public string ComponentRole = "part";
         public Vector3 JointAxis = Vector3.up;
         public Vector3 JointPivot;
@@ -89,6 +90,7 @@ namespace ParametricVR.Parametric
             var model = go.AddComponent<ParametricModel>();
             model._localGenerator = gen;
             model.TemplateId = templateId;
+            model.ScaleCalibrated=true;
             model.DisplayName = templateId.Replace('_', ' ');
             model.Params = gen.CreateDefaultParameters();
             model.RegenerateLocal();
@@ -105,6 +107,7 @@ namespace ParametricVR.Parametric
             go.transform.position = position;
             var model = go.AddComponent<ParametricModel>();
             model.IsRemote = true;
+            model.ScaleCalibrated=true;
             model.RemoteId = remoteId;
             model.DisplayName = displayName;
             model.Params = parameters ?? new ParameterSet();
@@ -195,6 +198,7 @@ namespace ParametricVR.Parametric
             model.TemplateId = snapshot.template; model.RemoteId = snapshot.remote;
             model.IsRemote = !string.IsNullOrEmpty(snapshot.remote); model.IsLocked = snapshot.locked;
             model.Provenance = snapshot.provenance;
+            model.HardwareId = snapshot.hardware;
             model.ComponentRole=string.IsNullOrEmpty(snapshot.role)?"part":snapshot.role;
             model.JointAxis=snapshot.axis.sqrMagnitude>.001f?snapshot.axis:Vector3.up;
             model.JointPivot=snapshot.pivot;
@@ -263,14 +267,19 @@ namespace ParametricVR.Parametric
         {
             var filters = root.GetComponentsInChildren<MeshFilter>();
             if (filters.Length == 0) return null;
-            var combine = new CombineInstance[filters.Length];
+            var combine = new System.Collections.Generic.List<CombineInstance>();
             for (int i = 0; i < filters.Length; i++)
             {
-                combine[i].mesh = filters[i].sharedMesh;
-                combine[i].transform = root.transform.worldToLocalMatrix * filters[i].transform.localToWorldMatrix;
+                var source=filters[i].sharedMesh;if(source==null)continue;
+                // CAD exporters can put each solid face in its own glTF primitive.
+                // CombineInstance defaults to submesh 0, which silently kept only
+                // the first face of those solids in selection/export/physics.
+                for(int submesh=0;submesh<source.subMeshCount;submesh++)
+                    combine.Add(new CombineInstance{mesh=source,subMeshIndex=submesh,
+                        transform=root.transform.worldToLocalMatrix*filters[i].transform.localToWorldMatrix});
             }
             var mesh = new Mesh { indexFormat = UnityEngine.Rendering.IndexFormat.UInt32 };
-            mesh.CombineMeshes(combine, true, true);
+            mesh.CombineMeshes(combine.ToArray(), true, true);
             return mesh;
         }
 

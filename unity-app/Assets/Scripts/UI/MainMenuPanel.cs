@@ -14,6 +14,8 @@ namespace ParametricVR.UI
     /// </summary>
     public class MainMenuPanel : MonoBehaviour
     {
+        public static MainMenuPanel Instance;
+        void Awake(){Instance=this;}
         TextMesh _status;
         VoiceInput _voice;
         bool _showPromptBox;
@@ -23,61 +25,8 @@ namespace ParametricVR.UI
 
         void Start()
         {
-            const float w = 0.34f, rowH = 0.045f;
-            var panelH = 0.62f;
-            PanelDragHandle.Create(transform,panelH/2);
-            UI3D.Quad(transform, Vector3.zero, new Vector2(w, panelH), UI3D.PanelColor, "bg");
-
-            float y = panelH / 2f - 0.04f;
-            UI3D.Label(transform, new Vector3(-w / 2f + 0.02f, y, -0.002f), "Parametric VR", 13f);
-            y -= 0.055f;
-
-            UI3D.Label(transform, new Vector3(-w / 2f + 0.02f, y, -0.002f), "Templates", 8f,
-                TextAnchor.MiddleLeft, new Color(0.6f, 0.65f, 0.72f));
-            y -= rowH;
-
-            var templates = new List<string>(LocalTemplates.Ids);
-            float bx = -w / 2f + 0.06f;
-            foreach (var id in templates)
-            {
-                UI3D.Button(transform, new Vector3(bx, y, -0.003f), new Vector2(0.10f, 0.036f),
-                    id.Replace('_', ' '), () => SpawnTemplate(id));
-                bx += 0.11f;
-                if (bx > w / 2f - 0.06f) { bx = -w / 2f + 0.06f; y -= rowH; }
-            }
-            y -= rowH * 1.2f;
-
-            UI3D.Label(transform, new Vector3(-w / 2f + 0.02f, y, -0.002f), "AI generate", 8f,
-                TextAnchor.MiddleLeft, new Color(0.6f, 0.65f, 0.72f));
-            y -= rowH;
-            UI3D.Button(transform, new Vector3(-w / 2f + 0.09f, y, -0.003f), new Vector2(0.16f, 0.036f),
-                RigRefs.IsXR ? "Type / speak (A)" : "Type prompt", OnPromptButton);
-            UI3D.Button(transform, new Vector3(w / 2f - 0.08f, y, -0.003f), new Vector2(0.13f, 0.036f),
-                "Ping server", PingServer);
-            y -= rowH * 1.2f;
-
-            UI3D.Label(transform, new Vector3(-w / 2f + 0.02f, y, -0.002f), "File", 8f,
-                TextAnchor.MiddleLeft, new Color(0.6f, 0.65f, 0.72f));
-            y -= rowH;
-            UI3D.Button(transform, new Vector3(-w / 2f + 0.075f, y, -0.003f), new Vector2(0.13f, 0.036f),
-                "Export STL", () => ExportManager.ExportSelectedStl());
-            UI3D.Button(transform, new Vector3(0.07f, y, -0.003f), new Vector2(0.13f, 0.036f),
-                "Export STEP", () => ExportManager.ExportSelectedStep());
-            y -= rowH;
-            UI3D.Button(transform, new Vector3(-w / 2f + 0.075f, y, -0.003f), new Vector2(0.13f, 0.036f),
-                "Import file", () => ImportManager.ShowImportList(transform));
-            UI3D.Button(transform, new Vector3(0.07f, y, -0.003f), new Vector2(0.13f, 0.036f),
-                "Delete model", DeleteSelected);
-            y -= rowH * 1.1f;
-            UI3D.Button(transform,new Vector3(-.095f,y,-.003f),new Vector2(.13f,.036f),"Backend URL",ConfigureServer);
-            UI3D.Button(transform,new Vector3(.07f,y,-.003f),new Vector2(.13f,.036f),"Recenter tools",()=>FindFirstObjectByType<WorkspaceLayout>()?.Recenter());
-            y-=rowH;
-
-            _status = UI3D.Label(transform, new Vector3(-w / 2f + 0.02f, y, -0.002f),
-                AppStatus.Current, 7f, TextAnchor.MiddleLeft, new Color(0.55f, 0.85f, 0.6f));
-            AppStatus.Changed += OnStatus;
-
-            _voice = gameObject.AddComponent<VoiceInput>();
+            // Visible controls live in the categorized workbench.
+            _voice=gameObject.AddComponent<VoiceInput>();
         }
 
         void OnDestroy() => AppStatus.Changed -= OnStatus;
@@ -99,7 +48,7 @@ namespace ParametricVR.UI
             AppStatus.Set($"Spawned {id}");
         }
 
-        void OnPromptButton()
+        public void OnPromptButton()
         {
             if (RigRefs.IsXR)
             {
@@ -112,12 +61,12 @@ namespace ParametricVR.UI
             }
         }
 
-        void PingServer()
+        public void PingServer()
         {
             var client = BackendClient.Instance;
             if (client != null) StartCoroutine(client.Ping());
         }
-        void ConfigureServer()
+        public void ConfigureServer()
         {
             var client=BackendClient.Instance;if(client==null)return;
             SpatialKeyboard.Open("Athena backend URL",client.baseUrl,text=>
@@ -129,7 +78,7 @@ namespace ParametricVR.UI
             });
         }
 
-        static void DeleteSelected()
+        public static void DeleteSelected()
         {
             var sel = ParametricModel.Selected;
             if (sel == null) { AppStatus.Set("Nothing selected"); return; }

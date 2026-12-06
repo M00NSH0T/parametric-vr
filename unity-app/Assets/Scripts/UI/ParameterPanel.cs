@@ -15,16 +15,23 @@ namespace ParametricVR.UI
         const float RowH = 0.05f;
 
         readonly List<GameObject> _rows = new List<GameObject>();
+        GameObject _content;bool _contextVisible=true;
+        public static bool AdvancedVisible;
+        public static void ToggleAdvanced(){AdvancedVisible=!AdvancedVisible;foreach(var panel in Object.FindObjectsByType<ParameterPanel>(FindObjectsInactive.Include,FindObjectsSortMode.None))panel.ApplyVisibility();}
+        public void SetContextVisible(bool visible){_contextVisible=visible;ApplyVisibility();}
+        void ApplyVisibility(){if(_content!=null)_content.SetActive(AdvancedVisible&&_contextVisible);}
         GameObject _bg;
         TextMesh _title;
         UIButton _rails;
         ParametricModel _model;
         int _displayedRevision = -1;
+        int _unitsRevision=-1;
         readonly Dictionary<string, TextMesh> _values = new Dictionary<string, TextMesh>();
 
         void LateUpdate()
         {
-            if (_model == null || _displayedRevision == _model.Revision) return;
+            if (_model == null || _displayedRevision == _model.Revision&&_unitsRevision==DisplayUnits.Revision) return;
+            _unitsRevision=DisplayUnits.Revision;
             _displayedRevision = _model.Revision;
             foreach (var entry in _values)
             {
@@ -39,8 +46,10 @@ namespace ParametricVR.UI
 
         void Start()
         {
+            _content=new GameObject("Advanced parameter controls");_content.transform.SetParent(transform,false);
             ParametricModel.SelectionChanged += Rebuild;
             Rebuild(ParametricModel.Selected);
+            ApplyVisibility();
         }
 
         void OnDestroy() => ParametricModel.SelectionChanged -= Rebuild;
@@ -58,11 +67,11 @@ namespace ParametricVR.UI
 
             int count = model?.Params.parameters.Count ?? 0;
             float panelH = 0.07f + count * RowH;
-            _bg = UI3D.Quad(transform, Vector3.zero, new Vector2(Width, panelH), UI3D.PanelColor, "bg");
-            _title = UI3D.Label(transform,
+            _bg = UI3D.Quad(_content.transform, Vector3.zero, new Vector2(Width, panelH), UI3D.PanelColor, "bg");
+            _title = UI3D.Label(_content.transform,
                 new Vector3(-Width / 2f + 0.02f, panelH / 2f - 0.03f, -0.002f),
                 model == null ? "No model selected" : "Parameters — "+(model.DisplayName.Length>16?model.DisplayName.Substring(0,16):model.DisplayName), 10f);
-            _rails=UI3D.Button(transform,new Vector3(Width/2-.04f,panelH/2-.03f,-.004f),new Vector2(.065f,.027f),"Rails",()=>{DimensionHandles.ShowRails=!DimensionHandles.ShowRails;DimensionHandles.AttachTo(_model);});
+            _rails=UI3D.Button(_content.transform,new Vector3(Width/2-.04f,panelH/2-.03f,-.004f),new Vector2(.065f,.027f),"Rails",()=>{DimensionHandles.ShowRails=!DimensionHandles.ShowRails;DimensionHandles.AttachTo(_model);});
 
             DimensionHandles.AttachTo(model);
             if (model == null) return;
@@ -81,7 +90,7 @@ namespace ParametricVR.UI
         GameObject BuildRow(ParameterDef p, float y)
         {
             var row = new GameObject("Row_" + p.name);
-            row.transform.SetParent(transform, false);
+            row.transform.SetParent(_content.transform, false);
             row.transform.localPosition = new Vector3(0, y, -0.003f);
 
             UI3D.Label(row.transform, new Vector3(-Width / 2f + 0.02f, 0.008f, 0), p.label, 7f);

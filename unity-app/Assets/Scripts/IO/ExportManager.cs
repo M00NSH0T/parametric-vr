@@ -25,6 +25,8 @@ namespace ParametricVR.IO
                 return dir;
             }
         }
+        public static void ExportStl(ParametricModel model,string path)
+        {if(model==null||!model.IsCurrent)throw new InvalidOperationException("Select a current model before export");WriteBinaryStl(path,model.GetComponentsInChildren<MeshFilter>(),model.transform);}
 
         public static void ExportSelectedStl()
         {

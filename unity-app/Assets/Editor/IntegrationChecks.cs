@@ -101,6 +101,13 @@ namespace ParametricVR.EditorTools
         {
                 CheckPrimitiveSurfaces();
                 yield return null;
+                ControllerToolbelt.Instance.Activate(WorkshopTool.PushPull);Require(DirectEditHandles.Enabled,"Quick tools did not enter edit mode");
+                ControllerToolbelt.Instance.Activate(WorkshopTool.Select);Require(!DirectEditHandles.Enabled&&!AssemblySystem.PickingMate,"Quick tools left a conflicting interaction mode active");
+                var station=FabricationStation.Instance;Require(station!=null,"Fabrication station missing");
+                var pickup=station.OutputPosition;station.Begin("Validation job");station.Report(50,"Validation job");
+                Require(station.Busy&&station.Progress==50,"Fabrication progress did not track the job");
+                WorkspaceState.Models.localScale=Vector3.one*3;Require(Vector3.Distance(station.OutputPosition,pickup)<1e-6f,"View magnification moved the room-fixed fabrication station");WorkspaceState.ResetView();
+                station.Complete("Validation part");Require(!station.Busy&&station.Progress==100,"Fabrication completion did not become ready");
                 var box=ParametricModel.CreateLocal("box",new Vector3(0,1,.7f));
                 box.transform.rotation=Quaternion.Euler(23,51,17);
                 var parameter=box.Params.Get("width");double before=parameter.value;
@@ -115,7 +122,28 @@ namespace ParametricVR.EditorTools
                 Require(Math.Abs(box.GeometryMesh().bounds.size.x-previousWidth-.005f)<.00001f,"Face push/pull did not edit the real mesh");
                 yield return null;
                 var panel=UnityEngine.Object.FindFirstObjectByType<ParameterPanel>();
-                Require(panel.GetComponentsInChildren<TextMesh>().Any(t=>t.text==UnitsUtil.Format(parameter.value,parameter.unit)),"Direct edit left parameter panel labels stale");
+                Require(panel.GetComponentsInChildren<TextMesh>(true).Any(t=>t.text==UnitsUtil.Format(parameter.value,parameter.unit)),"Direct edit left parameter panel labels stale");
+                Require(!ParameterPanel.AdvancedVisible,"Legacy parameter box should be optional, not the primary edit UI");
+                Require(UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).Any(b=>b.name=="Dimension value width"),"New part did not display its on-part dimension values");
+                box.Select();Require(ParametricVR.Voice.VoiceCommands.TryExecute("set width to two inches"),"Voice dimension command was not handled");
+                Require(Math.Abs(box.Params.Value("width")-50.8)<.00001,"Spoken dimension did not convert inches to millimeters");
+                DimensionInput.Open(box,"height");yield return null;
+                var keypad=UnityEngine.Object.FindFirstObjectByType<DimensionNumpad>();
+                keypad.Append("4");keypad.Append("2");keypad.Submit();yield return null;
+                Require(Math.Abs(box.Params.Value("height")-42)<.00001,"VR dimension numpad did not update the real CAD parameter");
+                Require(!DimensionInput.TryApply(box,"width","NaN",out _)&&!DimensionInput.TryApply(box,"width","999999 mm",out _),"Dimension input accepted invalid or out-of-range values");
+                string originalUnits=DisplayUnits.LengthUnit;double originalWidth=box.Params.Value("width");float physicalWidth=box.GeometryMesh().bounds.size.x;
+                DisplayUnits.Set("imperial");yield return null;
+                Require(Math.Abs(box.Params.Value("width")-originalWidth)<1e-10&&Math.Abs(box.GeometryMesh().bounds.size.x-physicalWidth)<1e-8,"Switching unit systems rescaled the part");
+                Require(UnitsUtil.Format(25.4,"mm")=="1\"","Imperial annotation did not convert millimeters to inches");
+                DimensionInput.Focus(box,"width");Require(ThumbstickDimensionEditor.Nudge(box,"width",1,false),"Fine imperial thumbstick step failed");
+                Require(Math.Abs(box.Params.Value("width")-originalWidth-25.4/64)<1e-8,"Fine imperial step did not use 1/64 inch");
+                double beforeCoarse=box.Params.Value("width");Require(ThumbstickDimensionEditor.Nudge(box,"width",-1,true),"Coarse imperial thumbstick step failed");
+                Require(Math.Abs(box.Params.Value("width")-beforeCoarse+25.4/16)<1e-8,"Coarse imperial step did not use 1/16 inch");
+                DisplayUnits.Set("metric");double beforeMetric=box.Params.Value("width");ThumbstickDimensionEditor.Nudge(box,"width",1,false);
+                Require(Math.Abs(box.Params.Value("width")-beforeMetric-.1)<1e-8,"Fine metric step was not 0.1 mm");
+                ThumbstickDimensionEditor.Cycle(box,1);Require(DimensionInput.FocusedParameter=="depth","Thumbstick horizontal input did not cycle dimension focus");
+                DisplayUnits.Set(originalUnits);Debug.Log("DIMENSION_INPUT_PASSED: spatial values, voice, VR numpad, metric/inch invariance, fine/coarse thumbstick steps and focus cycling");
                 float width=box.GeometryMesh().bounds.size.x;
                 WorkspaceState.Models.localScale=Vector3.one*3;
                 Require(Mathf.Abs(box.GeometryMesh().bounds.size.x-width)<1e-6f,"View scaling changed manufacturing geometry");
@@ -209,6 +237,49 @@ namespace ParametricVR.EditorTools
                 if(!string.IsNullOrEmpty(backend))
                 {
                     BackendClient.Instance.baseUrl=backend;
+                    HardwareLibraryPanel.Instance.Show();yield return null;
+                    var libraryFields=System.Reflection.BindingFlags.NonPublic|System.Reflection.BindingFlags.Instance;
+                    var catalogField=typeof(HardwareLibraryPanel).GetField("_parts",libraryFields);
+                    for(int i=0;i<300&&((HardwarePart[])catalogField.GetValue(HardwareLibraryPanel.Instance)).Length==0;i++)yield return new WaitForSeconds(.1f);
+                    Require(((HardwarePart[])catalogField.GetValue(HardwareLibraryPanel.Instance)).Length>=12,"Hardware library did not load its supplier catalog");
+                    UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Insert part").OnPointerClick(Vector3.zero);
+                    for(int i=0;i<300&&(ParametricModel.Selected==null||string.IsNullOrEmpty(ParametricModel.Selected.HardwareId));i++)yield return new WaitForSeconds(.1f);
+                    var hardware=ParametricModel.Selected;Require(hardware!=null&&!string.IsNullOrEmpty(hardware.HardwareId)&&hardware.ScaleCalibrated,"Supplier part insertion lost its identity or physical units");
+                    Require(hardware.GetWorldBounds().size.magnitude<.3f,"Supplier part imported at the wrong scale");
+                    string hardwareId=hardware.HardwareId;
+                    UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Make strap mount").OnPointerClick(Vector3.zero);
+                    for(int i=0;i<400&&(ParametricModel.Selected==hardware||ParametricModel.Selected==null||!ParametricModel.Selected.DisplayName.Contains("strap mount"));i++)yield return new WaitForSeconds(.1f);
+                    Require(ParametricModel.Selected!=hardware&&ParametricModel.Selected.IsRemote&&ParametricModel.Selected.DisplayName.Contains("strap mount"),"Hardware mount UI failed to produce editable CAD");
+                    var plate=ParametricModel.Selected;
+                    int renderedTriangles=plate.GetComponentsInChildren<MeshFilter>().Where(f=>f.sharedMesh!=null).Sum(f=>f.sharedMesh.triangles.Length);
+                    Require(plate.GeometryMesh().triangles.Length==renderedTriangles,"Multi-primitive CAD import lost faces in its manufacturing/physics mesh");
+                    var hardwareSnapshot=JsonUtility.FromJson<WorkspaceSnapshot>(JsonUtility.ToJson(WorkspaceState.Capture()));
+                    Require(hardwareSnapshot.models.Any(m=>m.hardware==hardwareId),"Workspace serialization lost hardware identity");
+                    PanelDock.CloseAll();
+                    string acquisition=Environment.GetEnvironmentVariable("PARAMETRICVR_TEST_ACQUISITION");
+                    if(!string.IsNullOrEmpty(acquisition))
+                    {
+                        AcquisitionState acquisitionState=null;
+                        yield return ServiceClient.Call<AcquisitionState>("GET","/acquisition/"+acquisition,null,r=>acquisitionState=r);
+                        Require(acquisitionState!=null,"Saved provider test acquisition could not be resumed");
+                        typeof(AcquisitionPanel).GetField("_session",libraryFields).SetValue(AcquisitionPanel.Instance,acquisitionState);
+                        AcquisitionPanel.Instance.Toggle();yield return null;
+                        UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Reject matches & generate").OnPointerClick(Vector3.zero);
+                        for(int i=0;i<600&&(station.Busy||station.Progress!=100);i++)yield return new WaitForSeconds(.1f);
+                        Require(!station.Busy&&station.Progress==100,"Completed Meshy job did not arrive at the fabrication station");
+                        var fabricated=ParametricModel.Selected;
+                        Require(fabricated!=null&&fabricated.Provenance.Contains("Meshy")&&!fabricated.ScaleCalibrated,"Fabrication pickup lost its provenance or claimed unverified dimensions");
+                        var pickupSize=fabricated.GetWorldBounds().size;
+                        Require(pickupSize.x<=.2701f&&pickupSize.y<=.1801f&&pickupSize.z<=.2301f,"Fabrication pickup preview does not fit the printer");
+                        Require(Vector3.Distance(fabricated.GetWorldBounds().center,station.OutputPosition)<.2f,"Fabricated model spawned away from the printer");
+                        var sessionField=typeof(AcquisitionPanel).GetField("_session",libraryFields);
+                        sessionField.SetValue(AcquisitionPanel.Instance,null);AcquisitionPanel.Instance.ResumeLastJob();
+                        for(int i=0;i<100&&sessionField.GetValue(AcquisitionPanel.Instance)==null;i++)yield return new WaitForSeconds(.1f);
+                        Require(((AcquisitionState)sessionField.GetValue(AcquisitionPanel.Instance))?.session_id==acquisition,"Saved acquisition could not be restored after losing client session state");
+                        PanelDock.CloseAll();
+                        Debug.Log("FABRICATION_STATION_PASSED: resumed real Meshy result, fitted uncalibrated pickup, progress, recovery and completion");
+                    }
+                    Debug.Log("HARDWARE_LIBRARY_PASSED: catalog, supplier model scale, editable strap mount and persisted identity");
                     yield return BackendClient.Instance.GenerateFromPrompt("washer");
                     var remote=ParametricModel.Selected;
                     Require(remote!=null&&remote.IsRemote,"Unity-to-backend CAD generation did not produce a model");
@@ -273,11 +344,29 @@ namespace ParametricVR.EditorTools
                     var rotor=ParametricModel.Selected;
                     Require(rotor!=null&&rotor.ComponentRole=="rotor"&&rotor.Params.parameters.Count==0&&AssemblySystem.Driven(rotor)!=null,"Reviewed static motor did not become an articulated rotor");
                     UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Rotary motor").OnPointerClick(Vector3.zero);
-                    AssemblySystem.StartSimulation();Physics.simulationMode=SimulationMode.Script;
+                    AssemblySystem.StartSimulation();Require(AssemblySystem.IsSimulating,"Static motor physics did not start; inspect the physics status warning");Physics.simulationMode=SimulationMode.Script;
                     for(int i=0;i<200;i++){RobotDrives.StepDrives();Physics.Simulate(Time.fixedDeltaTime);RequireFiniteBodies();}
                     Require(rotor.GetComponent<Rigidbody>().angularVelocity.magnitude>1&&float.IsFinite(RobotDrives.Position(AssemblySystem.Driven(rotor))),"Decoupled imported rotor did not spin through physics");
                     AssemblySystem.StopSimulation();Physics.simulationMode=oldMode;RoboticsPanel.Instance.Toggle();yield return null;
                     Debug.Log("LIVE_BACKEND_INTEGRATION_PASSED: CAD generation/GLB/regeneration, FEA and CFD UI fields, analysis export association/stale-overlay recovery, capped static motor split and actuation");
+                    // Native feature palette, not a separate test-only CAD path.
+                    var finishPart=ParametricModel.CreateLocal("box",new Vector3(-.4f,1.1f,.7f));
+                    CadToolsPanel.Instance.Toggle();yield return null;
+                    UnityEngine.Object.FindObjectsByType<UIButton>(FindObjectsSortMode.None).First(b=>b.Caption=="Round edges").OnPointerClick(Vector3.zero);
+                    for(int i=0;i<1800&&CadToolsPanel.Instance.Busy;i++)yield return new WaitForSeconds(.1f);
+                    Require(CadToolsPanel.Instance.LastSucceeded&&ParametricModel.Selected.IsRemote,"Native rounding palette failed exact-solid conversion/feature application");
+                    CadToolsPanel.Instance.Settings.plane="YZ";CadToolsPanel.Instance.Settings.offset_mm=50;CadToolsPanel.Instance.Settings.linked=true;CadToolsPanel.Instance.Apply("mirror");
+                    for(int i=0;i<1800&&CadToolsPanel.Instance.Busy;i++)yield return new WaitForSeconds(.1f);
+                    Require(CadToolsPanel.Instance.LastSucceeded,"Linked symmetry UI operation failed");
+                    var symmetric=ParametricModel.Selected;symmetric.SetParameter("width",30);
+                    for(int i=0;i<1200&&!symmetric.IsCurrent;i++)yield return new WaitForSeconds(.1f);
+                    Require(symmetric.IsCurrent&&Mathf.Abs(symmetric.GeometryMesh().bounds.center.x-.05f)<.0001f&&Mathf.Abs(symmetric.GeometryMesh().bounds.size.x-.13f)<.0001f,"Source edit broke linked mirror symmetry");
+                    CadToolsPanel.Instance.DisableSymmetry();
+                    for(int i=0;i<1200&&!symmetric.IsCurrent;i++)yield return new WaitForSeconds(.1f);
+                    Require(symmetric.IsCurrent&&Mathf.Abs(symmetric.GeometryMesh().bounds.size.x-.03f)<.0001f,"Disabling linked symmetry did not restore the unmirrored source");
+                    string aiSnapshot=Newtonsoft.Json.JsonConvert.SerializeObject(UnityEngine.Object.FindFirstObjectByType<WorkshopAIControl>().Snapshot());
+                    Require(aiSnapshot.Contains(symmetric.InstanceId)&&aiSnapshot.Contains("printer"),"MCP runtime snapshot omitted models or fabrication state");
+                    PanelDock.CloseAll();Debug.Log("CAD_FEATURE_UI_PASSED: exact rounding, linked plane symmetry, source edit, disable, serializable AI snapshot");
                 }
                 var focus=UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).First(m=>m.DisplayName=="Demo motor output");
                 var pivot=focus.transform.position;WorkspaceState.Models.localScale=Vector3.one*3;

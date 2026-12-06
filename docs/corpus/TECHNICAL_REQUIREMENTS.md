@@ -351,6 +351,18 @@ These are existing examples/test cases, not universal fit or manufacturing requi
 
 **Acceptance:** Import a representative static motor STL; infer and review the housing/rotor/shaft decomposition and axis, correct it if needed, anchor the housing, and command shaft rotation with a finite torque/speed limit. Drive a meshed gear pair, a traction wheel against a ground surface, and a crank/linkage through physics. Block an output and verify stall/reaction behavior instead of geometry passing through. Add a position-controlled servo and a stroke-limited actuator to the assembly, exercise targets/limits/load response, and record motion/effort. Save/reopen the robot without losing component roles or drive/transmission settings. Include an ambiguous/fused STL case that requires explicit correction or a proxy; successful automatic inference from one input does not guarantee arbitrary STL recovery. Numerical accuracy, solver fidelity and robot-scale performance budgets remain to be established.
 
+## Feature 23 Controller palettes and robotics hardware library
+
+**Basis:** Owner-confirmed on 2026-12-05. The first personal test should approach the complete intended experience. Use Tilt Brush/Open Brush and ShapeLab as additional interaction references, alongside ShapesXR and Gravity Sketch.
+
+- **PLAY-01 — Owner-confirmed:** Make tool switching quick through controller controls, with palettes that can stay attached to controllers and coherent, intuitive menu flow. Evaluate reachability, readable targets, mode feedback and recovery in the simulator and on Quest.
+- **PLAY-02 — Owner-confirmed:** Provide a library of ready-to-order robotics hardware with importable CAD/STL models and supplier links: motors, microcontrollers/single-board computers such as Raspberry Pi and Arduino, cameras and sensors. Preserve product variant, units, source and model fidelity; no automatic purchasing is requested.
+- **PLAY-03 — Owner-confirmed:** Make it straightforward to design attractive, printable mounts, brackets, adapters and other connecting parts around that hardware, then assemble functional robots quickly. Preserve real dimensions, clearances, editable CAD and manufacturing export.
+- **PLAY-04 — Proposed implementation:** Use an offhand palette with categories and context actions, a thumbstick quick-tool menu, a searchable categorized hardware catalog and a mounting-part builder using selected hardware dimensions/hole patterns. Label simplified geometry and unverified fit explicitly. A supplier link does not prove current stock, pricing or exact fit.
+- **PLAY-05 — Owner-confirmed:** Meshy generation has a fixed fabrication location off to the side, preferably presented as a virtual 3D printer. Show a loading/progress bar while waiting; signal completion with a green light and a chime, with the produced part available there. Distinguish provider progress from animation, preserve capture/job recovery, and show failures clearly.
+
+**Acceptance:** Select tools from the controller without searching a distant wall of buttons; pin/unpin and recover palettes; insert catalog hardware, follow its source/supplier link, create a dimensioned mounting part, export it and build a mechanism using the imported geometry. Verify the existing voice, direct manipulation and undo bindings remain usable. Record confirmed hardware geometry separately from approximations; do not claim sculpting parity with the reference products from menu changes alone.
+
 ## Target integration contracts
 
 These describe target data boundaries. Implemented routes, field units and persistence are documented in [implementation status](IMPLEMENTATION_STATUS.md); broader fidelity/coupling contracts remain proposed. The original API contract follows below.
@@ -364,6 +376,34 @@ These describe target data boundaries. Implemented routes, field units and persi
 | Camera to search/reconstruction | Observation/image identity, object hypothesis, search queries/results/source scope, match choice or fallback reason, object-relative capture/coverage data, scale/calibration evidence, acquired geometry and confidence/provenance |
 
 Acquisition/analysis run through coroutine HTTP calls and backend jobs. Unity owns rigid-body preview; Python owns CAD and numerical analysis/acquisition. Cancellation, automatic cross-solver load handoff and quantitative latency/frame budgets remain open.
+
+## Feature 24 On-part dimensions and advanced CAD operations
+
+**Status: Owner-confirmed goals, 2026-12-05.** These extend direct spatial modeling; they are requirements, not claims of completed implementation.
+
+- **DIM-01 — Owner-confirmed:** After creating/selecting an editable part, show annotated dimensions directly on/around its geometry, with measurement/witness lines and pullable handles for each supported dimension. A box's width, depth/length and height must be directly understandable in its own coordinate frame. A separate width/height/length panel must not be the primary editing experience.
+- **DIM-02 — Owner-confirmed:** Tap a dimension value to enter its exact value using a VR numpad. Support decimal values, explicit units and validation; apply to the same parameter used by controller pulling, then update the geometry and annotation together. Keep advanced parameter controls optional for dimensions/features not represented spatially.
+- **DIM-03 — Owner-confirmed:** Set a named or focused dimension verbally, including unit conversion, through the same edit path. Resolve ambiguity explicitly and report unsupported/range/locked/simulation errors. Voice must not accidentally generate a new model when the user is editing a selected dimension.
+- **DIM-04 — Owner-confirmed, 2026-12-05:** Adjust dimensions using controller thumbsticks as well as spatial pulls, voice and exact numpad entry. Provide visible dimension focus, discoverable selection/cycling, fine/coarse adjustments, and bindings that do not conflict with quick tools, grabbing or workspace navigation.
+- **DIM-05 — Owner-confirmed, 2026-12-05:** Switch between inches/imperial and metric unit systems. Update spatial dimension annotations and numeric-entry defaults consistently, preserve the same physical geometry/export dimensions, convert explicit spoken/input units, and persist the unit-system preference. Display units must not be confused with workspace view magnification or rescaling a part.
+- **CAD-ADV-01 — Owner-confirmed:** Mirror designs across selectable planes. Offer optional locked/linked symmetry so later source edits continue to regenerate the mirrored design. Preserve this relationship in history and workspace save/load; allow disabling the symmetry relationship.
+- **CAD-ADV-02 — Owner-confirmed:** Provide bevel/chamfer and edge-rounding/fillet tools, spiral/helical creation, tapering and threading. These operations must be discoverable in the tool/menu flow and usable by AI. Preserve editable parameters and exact CAD/export when operating on solids. Surface/edge scope, operation failures, geometric limits and approximation/thread-standard limits must be clear; do not imply that an arbitrary reference mesh has recovered CAD history.
+- **CAD-ADV-03 — Proposed acceptance detail:** Start with selectable local XY/XZ/YZ mirror planes and plane offset, optional source-plus-reflection symmetry, selectable edge classes for chamfer/fillet, a configurable helix/spiral generator, taper angle and printable thread diameter/pitch/length. Expand to arbitrary picked planes/edges as their interaction is implemented. Owner wording "etc." establishes a broader CAD-tool ambition, not a fixed exhaustive operation list or a certified thread standard.
+
+**Acceptance:** Create a box; see three spatial dimensions immediately; pull one in an oblique frame; tap another and enter a value with the headset numpad; verbally set the third in another unit; check actual geometry/export dimensions and undo. Mirror an asymmetric design with linked symmetry; change a source dimension and verify both sides update symmetrically. Exercise valid and invalid bevel, round, helix/spiral, taper and thread requests, then reopen/export the resulting design.
+
+## Feature 25 Built-in AI and MCP control
+
+**Status: Owner-confirmed goal, 2026-12-05.** "Everything in here needs to work with AI" and an MCP interface must be built into the product.
+
+- **AI-MCP-01 — Owner-confirmed:** Ship an application/backend MCP interface so external AI clients can discover capabilities and inspect/control the product's supported workflows, rather than depending solely on Meta XR Operator as a development tool.
+- **AI-MCP-02 — Owner-confirmed:** Cover creation/import, on-part dimensions and advanced CAD tools, symmetry, robotics hardware/mounts, assembly/mating/drives, physics testing, analysis, workspace history/save/load, acquisition/search/reconstruction and fabrication status as their corresponding product features become available. AI and human controls share authoritative model/parameter state.
+- **AI-MCP-03 — Proposed technical acceptance:** Provide typed tool schemas, stable scene/model identifiers, revision/pending-state inspection and explicit operation results/errors. Queued runtime actions must be acknowledged by the running Unity application before reporting success. Long jobs expose status/progress/result retrieval. Publish connection instructions and test initialization, discovery, errors and a complete AI-driven modeling/robotics scenario with the actual MCP transport.
+- **AI-MCP-04 — Proposed technical acceptance:** Limit the control interface to documented operations; do not expose arbitrary code execution, secret values or unrestricted filesystem access. Keep device camera/microphone permission and physical tracking limitations explicit. Default local MCP access should not unintentionally expose workspace control to the public network.
+
+## Updated menu-quality requirements
+
+- **PLAY-06 — Owner-confirmed, 2026-12-05:** Menus must look modern and polished, like a slick professional product. Use a coherent visual system, readable spatial typography, clear grouping and selection feedback, consistent rounded surfaces, uncluttered layouts and fast controller interaction. Evaluate actual rendered results as well as code behavior. The owner's "best in class" standard remains the target, not a certification from a compile pass.
 
 ## API contract
 

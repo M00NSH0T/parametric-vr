@@ -16,7 +16,7 @@ namespace ParametricVR.Core
         [Tooltip("Base URL of the Python backend, e.g. http://<pc-lan-ip>:8000. " +
                  "Can be overridden on-device by writing the URL into " +
                  "<persistentDataPath>/server.txt")]
-        public string serverUrl = "http://192.168.1.100:8000";
+        public string serverUrl = "http://192.168.1.236:8001";
 
         void Awake()
         {
@@ -28,6 +28,7 @@ namespace ParametricVR.Core
 
             var backend = gameObject.AddComponent<BackendClient>();
             backend.baseUrl = serverUrl;
+            gameObject.AddComponent<WorkshopAIControl>();
 
             XRRigBuilder.Build(transform);
             WorkspaceState.Initialize();
@@ -35,6 +36,8 @@ namespace ParametricVR.Core
             gameObject.AddComponent<AssemblySystem>();
             gameObject.AddComponent<RobotDrives>();
             gameObject.AddComponent<HolographicWorkspace>();
+            gameObject.AddComponent<ControllerToolbelt>();
+            gameObject.AddComponent<ThumbstickDimensionEditor>();
             BuildLighting();
             BuildWorkspace();
         }
@@ -100,6 +103,11 @@ namespace ParametricVR.Core
             robotics.transform.SetParent(workspace.transform,false);
             robotics.transform.position = new Vector3(.55f,1.15f,.85f);
             robotics.transform.rotation=Quaternion.Euler(0,20,0);
+            var library=new GameObject("Hardware library").AddComponent<HardwareLibraryPanel>();
+            library.transform.SetParent(workspace.transform,false);library.transform.position=new Vector3(.55f,1.35f,.85f);library.transform.rotation=Quaternion.Euler(0,20,0);
+            var printer=new GameObject("Fabrication station").AddComponent<FabricationStation>();
+            printer.transform.SetParent(workspace.transform,false);printer.transform.position=new Vector3(1.05f,1.0f,.65f);printer.transform.rotation=Quaternion.Euler(0,58,0);
+            var cad=new GameObject("CAD tools").AddComponent<CadToolsPanel>();cad.transform.SetParent(workspace.transform,false);cad.transform.position=new Vector3(.55f,1.35f,.85f);cad.transform.rotation=Quaternion.Euler(0,20,0);
             workspace.AddComponent<WorkspaceLayout>();
         }
     }

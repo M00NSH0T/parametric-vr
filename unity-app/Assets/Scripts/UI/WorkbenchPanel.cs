@@ -10,37 +10,73 @@ namespace ParametricVR.UI
     public class WorkbenchPanel : MonoBehaviour
     {
         TextMesh _state,_feedback;
+        public static WorkbenchPanel Instance;
+        GameObject _page;string _category="Create";ControllerPaletteAnchor _anchor;
+        readonly System.Collections.Generic.Dictionary<string,UIButton> _tabs=new System.Collections.Generic.Dictionary<string,UIButton>();
+        UIButton _units;
+        void Awake(){Instance=this;}
         void Start()
         {
-            PanelDragHandle.Create(transform,.13f);
-            UI3D.Quad(transform,new Vector3(0,-.07f,0),new Vector2(.96f,.40f),UI3D.PanelColor);
-            UI3D.Label(transform,new Vector3(-.45f,.097f,-.003f),"Spatial workbench",9);
-            Button(0,0,"Push / pull",()=>{DirectEditHandles.Enabled=!DirectEditHandles.Enabled;AppStatus.Set(DirectEditHandles.Enabled?"Drag an amber dimension grip in the part's own frame":"Object handling");});
-            Button(1,0,"Undo",WorkspaceHistory.Undo);Button(2,0,"Redo",WorkspaceHistory.Redo);
-            Button(3,0,"Duplicate",()=>StartCoroutine(Duplicate()));Button(4,0,"View 1:1",WorkspaceState.ResetView);
-            Button(5,0,"Help",()=>AppStatus.Set("Grip: move/turn. Empty left grip: move space; both empty grips: magnify. X/Y: undo/redo. A: speak. Amber grips: dimensions."));
-            Button(0,1,"Mate faces",AssemblySystem.BeginMate);Button(1,1,"Release mate",AssemblySystem.RemoveSelectedMates);
-            Button(2,1,"Anchor / free",()=>{var m=ParametricModel.Selected;if(m==null)return;AssemblySystem.StopSimulation();WorkspaceHistory.Record();m.IsLocked=!m.IsLocked;AppStatus.Set(m.IsLocked?"Part anchored":"Part free");});
-            Button(3,1,"Physics",AssemblySystem.StartSimulation);Button(4,1,"Save",WorkspaceState.Save);Button(5,1,"Load",WorkspaceState.Load);
-            Button(0,2,"Box",()=>ParametricModel.CreateLocal("box",WorkspaceState.SpawnPoint()));
-            Button(1,2,"Cylinder",()=>ParametricModel.CreateLocal("cylinder",WorkspaceState.SpawnPoint()));
-            Button(2,2,"Tube",()=>ParametricModel.CreateLocal("tube",WorkspaceState.SpawnPoint()));
-            Button(3,2,"Retry CAD",()=>ParametricModel.Selected?.RequestRegeneration());
-            Button(4,2,"Engineering",()=>EngineeringPanel.Instance?.Toggle());Button(5,2,"Camera",()=>AcquisitionPanel.Instance?.Toggle());
-            Button(0,3,"Robotics",()=>RoboticsPanel.Instance?.Toggle());
-            Button(1,3,"Motor demo",RoboticsPanel.CreateDemo);
-            Button(2,3,"Gravity",()=>{AssemblySystem.StopSimulation();AssemblySystem.Gravity=!AssemblySystem.Gravity;AppStatus.Set(AssemblySystem.Gravity?"Gravity enabled for next simulation":"Gravity disabled");});
-            Button(3,3,"Materialize CAD",()=>StartCoroutine(Materialize()));
-            Button(4,3,"Group",()=>SpatialSelection.Group());
-            Button(5,3,"Multi select",()=>{SpatialSelection.Multi=!SpatialSelection.Multi;AppStatus.Set(SpatialSelection.Multi?"Multi-select: touch parts with trigger":"Single selection");});
-            _state=UI3D.Label(transform,new Vector3(-.45f,-.155f,-.003f),"",7);
-            _feedback=UI3D.Label(transform,new Vector3(-.45f,-.205f,-.003f),"Grip to move and turn; enable Push / pull for dimension grips.",7);
-            AppStatus.Changed+=Feedback;
+            PanelDragHandle.Create(transform,.255f);
+            _anchor=GetComponent<ControllerPaletteAnchor>();
+            UI3D.Quad(transform,new Vector3(0,0,0),new Vector2(.68f,.49f),UI3D.PanelColor);
+            UI3D.Label(transform,new Vector3(-.31f,.221f,-.003f),"PARAMETRIC VR",5,TextAnchor.MiddleLeft,UI3D.Accent);
+            UI3D.Label(transform,new Vector3(-.31f,.189f,-.003f),"Robotics studio",13);
+            _units=UI3D.Button(transform,new Vector3(.24f,.207f,-.006f),new Vector2(.135f,.035f),"Units · mm",DisplayUnits.Toggle);
+            var pages=new[]{"Create","Part","Assemble","Analyze","Library","Files"};
+            for(int i=0;i<pages.Length;i++){string page=pages[i];_tabs[page]=UI3D.Button(transform,new Vector3(-.275f+i*.11f,.131f,-.005f),new Vector2(.103f,.039f),page,()=>ShowPage(page));}
+            _state=UI3D.Label(transform,new Vector3(-.31f,-.16f,-.003f),"",6);
+            _feedback=UI3D.Label(transform,new Vector3(-.31f,-.206f,-.003f),"",5.5f);
+            AppStatus.Changed+=Feedback;ShowPage("Create");
+            if(RigRefs.IsXR)_anchor.SetPinned(true);
+        }
+        public void TogglePalette(){gameObject.SetActive(!gameObject.activeSelf);}
+        public void ShowPage(string category)
+        {
+            PanelDock.CloseAll();
+            gameObject.SetActive(true);_category=category;
+            foreach(var tab in _tabs)tab.Value.SetSelected(tab.Key==category);
+            if(_page!=null){_page.SetActive(false);Destroy(_page);}
+            _page=new GameObject("Menu page "+category);_page.transform.SetParent(transform,false);
+            int index=0;
+            void Item(string label,System.Action action)
+            {int i=index++;UI3D.Button(_page.transform,new Vector3(-.22f+(i%3)*.22f,.045f-(i/3)*.063f,-.006f),new Vector2(.205f,.051f),label,action);}
+            switch(category)
+            {
+                case "Create":
+                    Item("Box",()=>ParametricModel.CreateLocal("box",WorkspaceState.SpawnPoint()));
+                    Item("Cylinder",()=>ParametricModel.CreateLocal("cylinder",WorkspaceState.SpawnPoint()));
+                    Item("Tube",()=>ParametricModel.CreateLocal("tube",WorkspaceState.SpawnPoint()));
+                    Item("Gear",()=>ParametricModel.CreateLocal("spur_gear",WorkspaceState.SpawnPoint()));
+                    Item("Describe a part",()=>MainMenuPanel.Instance?.OnPromptButton());
+                    Item("Push / pull",()=>ControllerToolbelt.Instance?.Activate(WorkshopTool.PushPull));
+                    Item("CAD features",()=>CadToolsPanel.Instance?.Toggle());Item("Undo",WorkspaceHistory.Undo);Item("Redo",WorkspaceHistory.Redo);break;
+                case "Assemble":
+                    Item("Mate surfaces",AssemblySystem.BeginMate);Item("Release mate",AssemblySystem.RemoveSelectedMates);
+                    Item("Anchor / free",()=>{var m=ParametricModel.Selected;if(m==null)return;AssemblySystem.StopSimulation();WorkspaceHistory.Record();m.IsLocked=!m.IsLocked;AppStatus.Set(m.IsLocked?"Part anchored":"Part free");});
+                    Item("Run physics",AssemblySystem.StartSimulation);Item("Pause",AssemblySystem.StopSimulation);Item("Drive controls",()=>RoboticsPanel.Instance?.Toggle());
+                    Item("Group / ungroup",SpatialSelection.Group);Item("Multi-select",()=>{SpatialSelection.Multi=!SpatialSelection.Multi;AppStatus.Set(SpatialSelection.Multi?"Multi-select enabled":"Single selection");});Item("Motor playground",RoboticsPanel.CreateDemo);break;
+                case "Part":
+                    Item("Duplicate",()=>StartCoroutine(Duplicate()));Item("Delete part",MainMenuPanel.DeleteSelected);Item("CAD features",()=>CadToolsPanel.Instance?.Toggle());
+                    Item("All parameters",ParameterPanel.ToggleAdvanced);Item("Push / pull",()=>ControllerToolbelt.Instance?.Activate(WorkshopTool.PushPull));Item("Select / move",()=>ControllerToolbelt.Instance?.Activate(WorkshopTool.Select));
+                    Item("Group / ungroup",SpatialSelection.Group);Item("Export STL",ParametricVR.IO.ExportManager.ExportSelectedStl);Item("Export STEP",ParametricVR.IO.ExportManager.ExportSelectedStep);break;
+                case "Analyze":
+                    Item("Stress / flow",()=>EngineeringPanel.Instance?.Toggle());Item("Camera / scan",()=>AcquisitionPanel.Instance?.Toggle());Item("Exact solid",()=>StartCoroutine(Materialize()));
+                    Item("Retry rebuild",()=>ParametricModel.Selected?.RequestRegeneration());Item("View 1:1",WorkspaceState.ResetView);Item("Select / move",()=>ControllerToolbelt.Instance?.Activate(WorkshopTool.Select));Item("All parameters",ParameterPanel.ToggleAdvanced);break;
+                case "Library":
+                    Item("Hardware catalog",()=>HardwareLibraryPanel.Instance?.Show());Item("Import STL / CAD",()=>ParametricVR.IO.ImportManager.ShowImportList(transform));Item("Mount selected",()=>HardwareLibraryPanel.Instance?.MountSelected());
+                    Item("Motors & drives",()=>HardwareLibraryPanel.Instance?.Show("Motors"));Item("Controllers",()=>HardwareLibraryPanel.Instance?.Show("Controllers"));Item("Cameras",()=>HardwareLibraryPanel.Instance?.Show("Cameras"));Item("Sensors",()=>HardwareLibraryPanel.Instance?.Show("Sensors"));break;
+                case "Files":
+                    Item("Save workspace",WorkspaceState.Save);Item("Load workspace",WorkspaceState.Load);Item("Export STL",ParametricVR.IO.ExportManager.ExportSelectedStl);
+                    Item("Export STEP",ParametricVR.IO.ExportManager.ExportSelectedStep);Item("Backend URL",()=>MainMenuPanel.Instance?.ConfigureServer());Item("Check backend",()=>MainMenuPanel.Instance?.PingServer());
+                    Item("Recenter",()=>FindFirstObjectByType<WorkspaceLayout>()?.Recenter());Item("Pin / float",()=>_anchor.Toggle());Item("Controls",()=>AppStatus.Set("Right stick: hold, flick, release for quick tools. Left stick click: palette. Trigger: select/edit. Grip: move/turn. X/Y: undo/redo. Hold A: speak."));break;
+            }
+            Feedback("Right stick: quick tools · left stick click: show/hide palette");
         }
         void Feedback(string message)
         {
             if(_feedback==null)return;var text="";int width=0;
-            foreach(var word in message.Split(' ')){if(width+word.Length>105){text+="\n";width=0;}text+=word+" ";width+=word.Length+1;}_feedback.text=text;
+            foreach(var word in message.Split(' ')){if(width+word.Length>72){text+="\n";width=0;}text+=word+" ";width+=word.Length+1;}_feedback.text=text;
         }
         void OnDestroy(){AppStatus.Changed-=Feedback;}
         void Button(int column,int row,string label,System.Action action)
@@ -48,6 +84,7 @@ namespace ParametricVR.UI
         void Update()
         {
             if(_state==null)return;var m=ParametricModel.Selected;
+            if(_units!=null)_units.Caption="Units · "+DisplayUnits.LengthUnit;
             _state.text=$"View {WorkspaceState.ViewScale:0.##}x | "+(m==null?"Select a part":m.DisplayName+(m.IsCurrent?"":" — CAD rebuild pending")+(m.IsLocked?" [anchored]":""))+
                 (AssemblySystem.IsSimulating?" | contact preview running":"");
         }

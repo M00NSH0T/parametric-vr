@@ -28,7 +28,7 @@ namespace ParametricVR.Core
     }
     [Serializable] public class ModelSnapshot
     {
-        public string id, name, template, remote, parameters, provenance;
+        public string id, name, template, remote, parameters, provenance,hardware;
         public Vector3 position;
         public Quaternion rotation;
         public bool locked;
@@ -71,7 +71,7 @@ namespace ParametricVR.Core
             return new WorkspaceSnapshot { models = UnityEngine.Object.FindObjectsByType<ParametricModel>(FindObjectsSortMode.None)
                 .Select(m=>new ModelSnapshot { id=m.InstanceId,name=m.DisplayName,template=m.TemplateId,remote=m.RemoteId,
                     position=m.transform.localPosition,rotation=m.transform.localRotation,locked=m.IsLocked,
-                    parameters=JsonUtility.ToJson(m.Params),provenance=m.Provenance,mesh=MeshData.FromMesh(m.GeometryMesh()),
+                    parameters=JsonUtility.ToJson(m.Params),provenance=m.Provenance,hardware=m.HardwareId,mesh=MeshData.FromMesh(m.GeometryMesh()),
                     role=m.ComponentRole,axis=m.JointAxis,pivot=m.JointPivot,group=m.GroupId,density=m.DensityKgM3,calibrated=m.ScaleCalibrated }).ToArray(),
                 mates=AssemblySystem.Capture(),gears=RobotDrives.Capture() };
         }

@@ -19,6 +19,20 @@ namespace ParametricVR.UI
         GameObject _content;TextMesh _info;SegmentResult _parts;ParametricModel _source;int _revision,_part;
         string _gearFirst;float _ratio=2;bool _ratioOverride;static bool _pickPivot;bool _busy;
         float _cutOffsetMM=-2;
+        public bool Busy=>_busy;
+        public string AIReviewState=>Newtonsoft.Json.JsonConvert.SerializeObject(new{source_id=_source?.InstanceId,source_revision=_revision,can_decouple=_parts?.can_decouple,message=_parts?.message,
+            components=_parts?.components.Select(p=>new{p.name,p.role,p.center,p.axis,p.confidence,vertices=p.mesh.vertices.Length/3,triangles=p.mesh.triangles.Length/3}).ToArray()});
+        public void ReviewComponent(int index,string role,Vector3? axis=null,Vector3? pivot=null)
+        {
+            if(_parts==null||index<0||index>=_parts.components.Length)throw new ArgumentException("Infer motor components and choose a valid component index first");
+            if(role!="housing"&&role!="rotor"&&role!="component")throw new ArgumentException("Unsupported component role");
+            var part=_parts.components[index];part.role=role;
+            if(axis.HasValue){if(axis.Value.sqrMagnitude<.1f)throw new ArgumentException("Axis must be nonzero");var v=axis.Value.normalized;part.axis=new[]{v.x,v.y,v.z};}
+            if(pivot.HasValue){var v=pivot.Value;part.center=new[]{v.x,v.y,v.z};}
+            _part=index;
+        }
+        public void AICommand(string action)
+        {if(action=="infer")StartCoroutine(Infer());else if(action=="apply_reviewed")Apply();else if(action=="proxy")Proxy();else if(action=="cut")StartCoroutine(Cut());}
         void Awake(){Instance=this;}
         void Start()
         {

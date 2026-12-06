@@ -54,7 +54,7 @@ namespace ParametricVR.Interaction
             {
                 var prefix=candidate.name.Substring(0,candidate.name.Length-"diameter".Length);
                 if(p.Get(prefix+"height")!=null) continue; // bosses require separate identification
-                var c=new Vector3(p.Meters(prefix+"x"),center.y,-p.Meters(prefix+"y"));
+                var c=new Vector3(-p.Meters(prefix+"x"),center.y,-p.Meters(prefix+"y"));
                 float distance=Vector3.ProjectOnPlane(point-c,Vector3.up).magnitude;
                 if(distance<closest) { closest=distance; center=c; dimension=candidate;hole=true; }
             }
@@ -182,7 +182,7 @@ namespace ParametricVR.Interaction
                         var box=root.AddComponent<BoxCollider>();box.center=bounds.min+Vector3.Scale(new Vector3(x+nx*.5f,y+ny*.5f,z+nz*.5f),spacing);
                         box.size=Vector3.Scale(new Vector3(nx,ny,nz),spacing);box.contactOffset=Mathf.Max(.00001f,Mathf.Min(spacing.x,Mathf.Min(spacing.y,spacing.z))*.02f);
                     }
-                    if(count==0) throw new InvalidOperationException("Part too thin for the contact preview grid");
+                    if(count==0) throw new InvalidOperationException(model.DisplayName+": no solid cells in the contact preview; check closed geometry and thickness");
                     body.mass=Mathf.Max(.001f,count*spacing.x*spacing.y*spacing.z*model.DensityKgM3);
                     model.GetComponent<MeshCollider>().enabled=false;
                     body.ResetCenterOfMass();body.ResetInertiaTensor();
@@ -212,7 +212,7 @@ namespace ParametricVR.Interaction
                 foreach(var model in models){var body=model.GetComponent<Rigidbody>();if(body!=null)body.isKinematic=model.IsLocked;}
                 Physics.SyncTransforms();RobotDrives.Initialize();IsSimulating=true;AppStatus.Set("Physics running: coarse voxel contact and ideal mates. Use drive controls or grip parts to test motion.");
             }
-            catch(Exception e){StopSimulation();AppStatus.Set("Physics: "+e.Message);}
+            catch(Exception e){StopSimulation();AppStatus.Set("Physics: "+e.Message);Debug.LogWarning("Physics preview could not start: "+e.Message);}
         }
         public static bool PointInside(Vector3 point,Vector3[] vertices,int[] triangles,float drift=float.PositiveInfinity)
         {
