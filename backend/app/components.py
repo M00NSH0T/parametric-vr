@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from . import store
 from .executor import run_model_code, ExecutionError
 from .schemas import ModelResponse, ParameterDef
-from . import library_parts, library_standard, library_gears, library_mech, library_electro
+from . import library_parts, library_standard, library_gears, library_mech, library_electro, library_inch, library_printable
 from subprocess import TimeoutExpired
 import base64
 
@@ -132,7 +132,7 @@ METALLIC = {"crank_disk": .2, "connecting_rod": .3, "piston": .2, "cylinder_bloc
 SECTIONS = {
     "Fasteners": ["Screws & bolts", "Nuts", "Washers", "Threaded inserts", "Standoffs & spacers", "Pins & clips"],
     "Motion": ["Ball bearings", "Roller bearings", "Linear motion", "Shafts & couplings", "Spur & helical gears", "Bevel & worm gears",
-               "Racks & special gears", "Gearboxes", "Belts & pulleys", "Chains & sprockets", "Springs", "Mechanisms"],
+               "Racks & special gears", "3D-printable gears", "Gearboxes", "Belts & pulleys", "Chains & sprockets", "Springs", "Mechanisms"],
     "Structure": ["Extrusions & profiles", "Brackets & plates", "Hinges & hardware", "Pipe & fittings"],
     "Actuation": ["Stepper motors", "DC motors & gearmotors", "Servos", "Brushless & propulsion", "Pneumatics", "Wheels & casters"],
     "Electronics": ["Controller boards", "Sensors", "Switches & controls", "LEDs & displays", "Connectors & wiring", "Power & batteries"],
@@ -151,7 +151,7 @@ RECATEGORISE = {
     "n20_gearmotor": "DC motors & gearmotors", "ultrasonic_sensor": "Sensors", "breadboard_half": "Connectors & wiring",
     "led_5mm": "LEDs & displays", "tactile_button": "Switches & controls", "cell_18650": "Power & batteries", "aa_holder_4": "Power & batteries",
 }
-LIBRARIES = (library_parts, library_standard, library_gears, library_mech, library_electro)
+LIBRARIES = (library_parts, library_standard, library_gears, library_mech, library_electro, library_inch, library_printable)
 VALIDATORS = {}
 for _library in LIBRARIES:
     for _kind, _spec in _library.CATALOG.items():
@@ -165,6 +165,17 @@ for _library in LIBRARIES:
         VALIDATORS[_kind] = _library.validate
 for _kind, _category in RECATEGORISE.items():
     CATALOG[_kind]["category"] = _category
+# Inch (US) size presets for families whose parameters already describe them (library_inch).
+for _kind, _presets in library_inch.PRESETS.items():
+    _sizes = CATALOG[_kind].setdefault("sizes", [])
+    for _preset in _presets:
+        if _preset[0] == "copy":
+            _, _, _base, _label, _changes = _preset
+            _from = next(v for l, v in _sizes if l.startswith(_base))
+            _sizes.append((_label, dict(_from, **_changes)))
+        else:
+            _sizes.append(_preset)
+CATALOG["std_socket_head_cap_screw"]["sizes"] += library_inch.socket_head_lengths(CATALOG["std_socket_head_cap_screw"]["sizes"])
 _unfiled = sorted({spec["category"] for spec in CATALOG.values()} - set(SECTION_OF))
 if _unfiled:
     raise RuntimeError("Library categories without a section: " + ", ".join(_unfiled))
@@ -267,7 +278,7 @@ HIDDEN = {"socket_head_screw", "button_head_screw", "countersunk_screw", "hex_bo
 # here uses its first listed family.
 SECTION_ICON = {"Fasteners": "std_socket_head_cap_screw", "Motion": "gear_spur", "Structure": "std_vslot_rail",
                 "Actuation": "nema17_stepper", "Electronics": "fc_stack"}
-CATEGORY_ICON = {"Spur & helical gears": "gear_spur", "Bevel & worm gears": "gear_bevel", "Gearboxes": "gearbox_planetary",
+CATEGORY_ICON = {"3D-printable gears": "print_spur_gear", "Spur & helical gears": "gear_spur", "Bevel & worm gears": "gear_bevel", "Gearboxes": "gearbox_planetary",
                  "Screws & bolts": "std_socket_head_cap_screw", "Ball bearings": "std_deep_groove_ball_bearing",
                  "Stepper motors": "nema17_stepper", "Wheels & casters": "wheel"}
 
@@ -296,13 +307,21 @@ def component_icon(kind: str, refresh: bool = False):
     return Response(png, media_type="image/png", headers={"Cache-Control": "max-age=86400"})
 
 
+_INCH = __import__("re").compile(r'(?<![\d.])(1|3|5|7|9|11|13|15|17|19|21|23|25|27|29|31|33|35|41)/(2|4|8|16|32|64)(?!\d)|\d"|\bin\b|#\d|\bDP\b|\bNPS\b|\bANSI\b|\bACME\b|″')
+
+
+def is_inch(label: str) -> bool:
+    """True for a size preset given in inch units (fractions, #-sizes, inch marks, DP gears, ANSI chain, NPS pipe)."""
+    return bool(_INCH.search(label))
+
+
 @router.get("")
 def list_components():
     section_icons, category_icons = icon_kinds()
     return {"sections": SECTIONS, "section_icons": section_icons, "category_icons": category_icons,
             "components": [dict(kind=k, title=s["title"], section=SECTION_OF[s["category"]], category=s["category"], summary=s["summary"],
                                 color=list(COLOR[k]), mates=s.get("mates", ""),
-                                sizes=[dict(label=label, values=values) for label, values in s.get("sizes", [])],
+                                sizes=[dict(label=label, values=values, inch=k.startswith("inch_") or is_inch(label)) for label, values in s.get("sizes", [])],
                                 parameters=[dict(name=n, label=l, value=d, min=lo, max=hi, unit=u) for n, l, d, lo, hi, u in s["params"]])
                            for k, s in CATALOG.items() if k not in HIDDEN]}
 

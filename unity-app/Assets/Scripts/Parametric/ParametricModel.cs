@@ -1,5 +1,7 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
+using System.Linq;
 using ParametricVR.Core;
 using ParametricVR.Net;
 using UnityEngine;
@@ -69,6 +71,8 @@ namespace ParametricVR.Parametric
             gameObject.layer = 0;
         }
 
+        /// <summary>The blue material parts are drawn in unless painted or coloured by their file.</summary>
+        public static Material PartMaterial => GetSharedMaterial();
         static Material GetSharedMaterial()
         {
             if (_sharedMaterial == null)
@@ -146,6 +150,7 @@ namespace ParametricVR.Parametric
             value = p.Clamp(value);
             if(TemplateId=="spur_gear"&&name=="teeth")value=Math.Round(value);
             if (Math.Abs(value - p.value) < 1e-10) return;
+            if (IsRemote && IsCurrent) RememberBuilt();
             p.value = value;
             ApplyTemplateConstraints();
             Revision++;
@@ -179,6 +184,9 @@ namespace ParametricVR.Parametric
                 case "tube":
                     Limit("inner_diameter", V("outer_diameter") - 1);
                     break;
+                case "torus":
+                    Limit("tube_diameter", V("ring_diameter") - 1);
+                    break;
                 case "spur_gear":
                     Limit("bore_diameter", V("module") * (V("teeth") - 2.5) - .5);
                     break;
@@ -191,6 +199,29 @@ namespace ParametricVR.Parametric
             }
         }
 
+        // The values and place of a backend part when its shape last matched them, so a value its code cannot build can
+        // be undone cleanly: the part shifts while a grip resizes it, and without this it stayed shifted with the old shape.
+        Dictionary<string,double> _builtValues;Vector3 _builtLocalPosition;Quaternion _builtLocalRotation;
+        void RememberBuilt()
+        {
+            _builtValues=new Dictionary<string,double>();foreach(var p in Params.parameters)_builtValues[p.name]=p.value;
+            _builtLocalPosition=transform.localPosition;_builtLocalRotation=transform.localRotation;
+        }
+        /// <summary>The backend could not build the current values: put back the last values that built (and where the part
+        /// stood then) and say why. Returns false if there is nothing to go back to or a grip is still holding the part.</summary>
+        public bool RevertUnbuildable(string reason)
+        {
+            if(_builtValues==null||Interaction.DirectDimensionHandle.Dragging&&ParametricModel.Selected==this)return false;
+            var changed=Params.parameters.Where(p=>_builtValues.TryGetValue(p.name,out var v)&&Math.Abs(v-p.value)>1e-10).ToList();
+            string what=changed.Count==1?changed[0].label+" "+UnitsUtil.Format(changed[0].value,changed[0].unit):changed.Count+" dimensions";
+            foreach(var p in Params.parameters)if(_builtValues.TryGetValue(p.name,out var v))p.value=v;
+            transform.localPosition=_builtLocalPosition;transform.localRotation=_builtLocalRotation;
+            // The shown shape already is the one these values built.
+            Revision++;SyncedRevision=Revision;Regenerated?.Invoke();
+            AppStatus.Set(DisplayName+": "+what+" cannot be built ("+reason+") · put back "+
+                (changed.Count==1?UnitsUtil.Format(changed[0].value,changed[0].unit):"the last sizes that built")+" · ask the AI to fix that limit");
+            return true;
+        }
         public void RequestRegeneration()
         {
             if (!IsRemote) { RegenerateLocal(); return; }
@@ -241,6 +272,7 @@ namespace ParametricVR.Parametric
                 bool succeeded = false, retryable = false;
                 yield return client.RegenerateModel(this, revision, (ok, retry) => { succeeded = ok; retryable = retry; });
                 if (succeeded || revision != Revision) { failures = 0; continue; }
+                if (client.LastUnbuildable != null && !_regenRequested) { RevertUnbuildable(client.LastUnbuildable); continue; }
                 if (retryable && failures < RetryDelays.Length && !_regenRequested)
                 {
                     // Transient (network/5xx): back off and try the same revision again.
@@ -263,6 +295,19 @@ namespace ParametricVR.Parametric
         public Mesh GeometryMesh()
         {
             return _collider.sharedMesh;
+        }
+        /// <summary>The part's own (template or CAD) shape, under any clay layer.</summary>
+        public Mesh BaseMesh => _ownedCollider;
+        /// <summary>Show a clay mesh in place of the part's own shape (selection, picking, physics and export then use it);
+        /// null shows the part's own shape again.</summary>
+        public void ShowClay(Mesh clay)
+        {
+            if (_collider == null) return;
+            _collider.sharedMesh = clay != null ? clay : _ownedCollider;
+            bool own = clay == null;
+            var renderer = GetComponent<MeshRenderer>(); if (renderer != null) renderer.enabled = own;
+            foreach (Transform child in transform)
+                if (IsGltfVisual(child)) foreach (var r in child.GetComponentsInChildren<Renderer>()) r.enabled = own;
         }
 
         public static ParametricModel Restore(ModelSnapshot snapshot)
@@ -288,8 +333,11 @@ namespace ParametricVR.Parametric
             model.Params = JsonUtility.FromJson<ParameterSet>(snapshot.parameters) ?? new ParameterSet();
             model._localGenerator = string.IsNullOrEmpty(snapshot.template) ? null : LocalTemplates.Create(snapshot.template);
             if (model._localGenerator != null) model.TemplateId = model._localGenerator.TemplateId;
+            // A clay part keeps its own shape under the clay: the clay data carries it, the saved mesh is the finished clay.
+            var clay = Sculpt.SculptBody.Parse(snapshot.sculpt);
             if (model._localGenerator != null) model.RegenerateLocal();
-            else model.SetImportedMesh(snapshot.mesh.ToMesh());
+            else model.SetImportedMesh(clay != null ? clay.baseMesh.ToMesh() : snapshot.mesh.ToMesh());
+            if (clay != null) Sculpt.SculptBody.Attach(model, clay, snapshot.sculpt);
             // The saved tessellation already matches the saved parameters, so a
             // restored backend part is current: undo, load and export work offline.
             // Only a part captured mid-rebuild asks the backend again.
@@ -326,8 +374,12 @@ namespace ParametricVR.Parametric
             AppStatus.Set("Reference scaled to user-entered height "+millimeters.ToString("0.###")+" mm; affected mates cleared");
         }
 
+        // The tint last given, so a rebuilt part's new renderers get it too (owner, Quest 2026-12-14: a generated part
+        // turned from blue to grey after a dimension grip rebuilt it).
+        bool? _tint;
         public void SetHighlight(bool highlight)
         {
+            _tint = highlight;
             var block = new MaterialPropertyBlock();
             foreach (var renderer in GetComponentsInChildren<Renderer>())
             {
@@ -359,6 +411,7 @@ namespace ParametricVR.Parametric
             gltfRoot.transform.localRotation = Quaternion.identity;
             gltfRoot.transform.localScale = Vector3.one;
             SetGeometry(null, combined); // visuals come from the glTF children
+            if (_tint.HasValue) SetHighlight(_tint.Value);
             Regenerated?.Invoke();
             return true;
         }

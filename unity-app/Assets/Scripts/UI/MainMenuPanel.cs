@@ -52,7 +52,8 @@ namespace ParametricVR.UI
         {
             if (RigRefs.IsXR)
             {
-                SpatialKeyboard.Open("Describe a part — or hold A to speak","",text=>
+                if(AssistantPanel.Instance!=null){AssistantPanel.Instance.Type();return;}
+                SpatialKeyboard.Open("Describe a part","",text=>
                 {if(!string.IsNullOrWhiteSpace(text)&&!VoiceCommands.TryExecute(text))StartCoroutine(BackendClient.Instance.GenerateFromPrompt(text));});
             }
             else
@@ -103,7 +104,7 @@ namespace ParametricVR.UI
                 var client = BackendClient.Instance;
                 if (client != null && !string.IsNullOrWhiteSpace(_typedPrompt))
                 {
-                    if(!VoiceCommands.TryExecute(_typedPrompt.Trim()))StartCoroutine(client.GenerateFromPrompt(_typedPrompt.Trim()));
+                    VoiceInput.Heard(_typedPrompt.Trim());
                     _typedPrompt = "";
                     _showPromptBox = false;
                 }

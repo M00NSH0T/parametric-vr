@@ -32,7 +32,7 @@ namespace ParametricVR.UI
             var groups=new[]{"All","Motors","Controllers","Cameras","Sensors"};
             for(int i=0;i<groups.Length;i++){string category=groups[i];UI3D.Button(_content.transform,new Vector3(-.24f+i*.12f,.174f,-.005f),new Vector2(.11f,.037f),category,()=>{_category=category;_page=0;Refresh();});}
             _info=UI3D.Label(_content.transform,new Vector3(-.27f,-.125f,-.004f),"Supplier reference geometry · verify variant and fit",5.5f);
-            Button(-.20f,-.205f,"Insert part",()=>StartCoroutine(Insert()));Button(0,-.205f,"Make strap mount",MountSelected);Button(.20f,-.205f,"Supplier / order",()=>{if(_selected!=null)Application.OpenURL(_selected.supplier_url);});
+            Button(-.20f,-.205f,"Insert part",()=>StartCoroutine(Insert()));Button(0,-.205f,"Make strap mount",MountSelected);Button(.20f,-.205f,"Supplier / order",()=>{if(_selected==null){AppStatus.Set("Pick a part in the list first");return;}if(string.IsNullOrEmpty(_selected.supplier_url)){AppStatus.Set("No supplier link for "+_selected.name);return;}Application.OpenURL(_selected.supplier_url);AppStatus.Set("Opened the supplier page for "+_selected.name);});
             _content.SetActive(false);
         }
         void Button(float x,float y,string label,Action action)=>UI3D.Button(_content.transform,new Vector3(x,y,-.006f),new Vector2(.185f,.042f),label,action);
@@ -58,7 +58,7 @@ namespace ParametricVR.UI
             for(int i=0;i<2;i++)
             {
                 int n=_page*2+i;if(n>=parts.Length)break;var part=parts[n];
-                UI3D.Button(_cards.transform,new Vector3(0,.100f-i*.068f,-.006f),new Vector2(.54f,.057f),part.name.Length>32?part.name.Substring(0,32):part.name,()=>{_selected=part;Details();});
+                UI3D.Button(_cards.transform,new Vector3(0,.100f-i*.068f,-.006f),new Vector2(.54f,.057f),part.name.Length>32?part.name.Substring(0,32):part.name,()=>{_selected=part;Details();AppStatus.Set(part.name+" picked · Insert part to place it");});
             }
             UI3D.Button(_cards.transform,new Vector3(-.20f,-.043f,-.006f),new Vector2(.13f,.035f),"Previous",()=>{_page=(_page-1+pages)%pages;Refresh();});
             UI3D.Button(_cards.transform,new Vector3(.20f,-.043f,-.006f),new Vector2(.13f,.035f),"Next",()=>{_page=(_page+1)%pages;Refresh();});

@@ -107,6 +107,13 @@ namespace ParametricVR.Core
             robotics.transform.rotation=Quaternion.Euler(0,20,0);
             var parts=new GameObject("Parts library").AddComponent<PartsLibraryPanel>();
             parts.transform.SetParent(workspace.transform,false);parts.transform.position=new Vector3(.5f,1.3f,.8f);parts.transform.rotation=Quaternion.Euler(0,20,0);
+            var askAi=new GameObject("Ask AI").AddComponent<AssistantPanel>();
+            askAi.transform.SetParent(workspace.transform,false);askAi.transform.position=new Vector3(-.35f,1.4f,.7f);askAi.transform.rotation=Quaternion.Euler(0,-25,0);
+            new GameObject("Ask AI microphone").AddComponent<AssistantMicButton>();
+            var scan=new GameObject("Scan").AddComponent<ScanPanel>();
+            scan.transform.SetParent(workspace.transform,false);scan.transform.position=new Vector3(-.35f,1.35f,.7f);scan.transform.rotation=Quaternion.Euler(0,-25,0);
+            var store=new GameObject("Store parts").AddComponent<StorePanel>();
+            store.transform.SetParent(workspace.transform,false);store.transform.position=new Vector3(.55f,1.35f,.85f);store.transform.rotation=Quaternion.Euler(0,20,0);
             var library=new GameObject("Hardware library").AddComponent<HardwareLibraryPanel>();
             library.transform.SetParent(workspace.transform,false);library.transform.position=new Vector3(.55f,1.35f,.85f);library.transform.rotation=Quaternion.Euler(0,20,0);
             var printer=new GameObject("Fabrication station").AddComponent<FabricationStation>();

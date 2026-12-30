@@ -50,6 +50,80 @@ namespace ParametricVR.Interaction
         public static void BeginRevolve(){var tool=Ensure();tool.Open(false);if(Active){tool._feat=Feat.Revolve;tool._axisU=0;}}
         /// <summary>Start a sketch with Loft armed: draw the first profile, Loft aims the next plane, Done builds the loft.</summary>
         public static void BeginLoft(){var tool=Ensure();tool.Open(false);if(Active)tool._feat=Feat.Loft;}
+        /// <summary>Extrude or Cut from a face picked on the selected part (owner, Quest test 2026-12-06: "select a [plane] and be
+        /// able to either extrude or cut from that place"). The plane locks flush on that face at the picked point (snapped to the
+        /// face's centre lines when close, else to 0.5 mm) with a starter shape there: the last kind used, 40 % of the part's
+        /// smaller side across the face (2 to 50 mm), pulled out half its size (Extrude) or cut through the part (Cut; 5 mm deep
+        /// when no face lies behind it). Grips, the arrow, Up To snapping and Done then work as usual.</summary>
+        public static void BeginOnFace(ParametricModel model,Vector3 worldPoint,Vector3 worldNormal,bool cut)
+        {
+            if(model==null)return;var tool=Ensure();tool.Open(false);if(!Active)return;
+            tool._restore=model;tool._fromFace=true;
+            FacePose(model,worldPoint,worldNormal,out var pos,out var rot);tool._root.SetPositionAndRotation(pos,rot);tool.Lock(model);
+            float span=tool._hasFace?Mathf.Min(tool._faceLines[2]-tool._faceLines[0],tool._faceLines[5]-tool._faceLines[3]):40f;
+            float size=Mathf.Clamp(Mathf.Round(span*.4f),2f,50f);
+            tool._kind=_lastKind==Kind.Freehand?Kind.Rectangle:_lastKind;tool._hasShape=true;tool._shapeKind=tool._kind;
+            tool._c=tool._anchor2=Vector2.zero;tool._d=size;tool._w=tool._l=size;tool._r=0;tool._theta=0;tool._rot=0;tool._handleAngle=0;
+            tool._mode=Mode.Edit;tool._trisDirty=true;tool._upToLabel=null;tool._through=false;tool._depth=cut?-5f:Mathf.Max(1f,Mathf.Round(size*.5f));
+            tool._intent=cut?-1:1;tool._flip=0;
+            tool._captionDirty=true;tool.Refresh();tool.MarkButtons();
+            if(cut)ThroughAll();
+            AppStatus.Set((cut?"Cut ":"Extrude ")+UnitsUtil.Format(Mathf.Abs(tool._depth),"mm")+(cut&&tool._upToLabel=="through"?" through":"")
+                +" · drag the amber grips to size the shape, the arrow for depth · Done builds it");
+        }
+        /// <summary>Test hooks for the bar and grip spacing.</summary>
+        public static bool BarFolded=>_barFolded;
+        public static void ToggleBarForTest(){if(_i!=null)_i.ToggleBar();}
+        /// <summary>How far the bar's centre sits to the right of the plane's edge, as the user sees it (m).</summary>
+        public static float BarClearanceM{get{if(_i==null||_i._bar==null)return 0;BarAxes(_i._root.position,out var right,out _,out _);return Vector3.Dot(_i._bar.position-_i._root.position,right)-_i._planeHalf*Scale;}}
+        public static void SetRectForTest(float w,float l){if(!HasShape||_i._shapeKind!=Kind.Rectangle)return;_i._w=w;_i._l=l;_i._trisDirty=true;_i.Refresh();}
+        /// <summary>Closest two size or move grips (m, world).</summary>
+        public static float MinGripGapM{get{if(_i==null)return 0;_i.UpdateGripWorld();float best=float.MaxValue;
+            for(int a=0;a<_i._grips.Count;a++)for(int b=a+1;b<_i._grips.Count;b++){if(_i._grips[a].type==G.Depth||_i._grips[b].type==G.Depth)continue;best=Mathf.Min(best,Vector3.Distance(_i._gripWorld[a],_i._gripWorld[b]));}
+            return best;}}
+        /// <summary>Test hooks for the Dimension tool (references: 0-3 the sketch's sides, 4-7 the face's edges, 8 the shape)
+        /// and Through all.</summary>
+        public static bool DimensionOn=>_i!=null&&_i._dimMode;
+        public static void DimensionForTest(){if(_i!=null)_i.ToggleDim();}
+        public static void DimPickForTest(int r){if(_i==null||!_i._dimMode)return;if(_i._dimPicks.Contains(r))_i._dimPicks.Remove(r);else _i._dimPicks.Add(r);_i.RefreshDim();}
+        public static string[] DimOptionsForTest{get{var l=new List<string>();if(_i!=null)for(int k=0;k<_i._dimOpt.Length;k++)if(_i._dimOpt[k]!=null&&_i._dimAct[k]!=null)l.Add(_i._dimOpt[k].Caption);return l.ToArray();}}
+        public static bool DimChooseForTest(string caption){if(_i==null)return false;for(int k=0;k<_i._dimOpt.Length;k++)if(_i._dimAct[k]!=null&&_i._dimOpt[k].Caption==caption){_i._dimAct[k]();return true;}return false;}
+        public static void SetOffsetRefForTest(int side,int faceEdge,float mm){if(_i!=null)_i.SetOffsetRef(side,faceEdge,mm);}
+        public static bool CentredForTest(int axis)=>_i!=null&&_i._centred[axis];
+        public static bool ThroughOn=>_i!=null&&_i._through;
+        public static void ToggleThroughForTest(){if(_i!=null)_i.ToggleThrough();}
+        public static bool ThroughButtonShown=>_i!=null&&_i._thruBtn!=null&&_i._thruBtn.gameObject.activeSelf;
+        /// <summary>Test hooks for snapping and held offsets (sides: 0 u min, 1 u max, 2 v min, 3 v max).</summary>
+        public static bool StickyForTest{set=>_stickyTest=value;}
+        public static bool SnapGlowShown=>_i!=null&&_i._glow!=null&&_i._glow.gameObject.activeSelf;
+        public static Vector4 ShapeBoundsMm{get{if(_i==null)return default;_i.BuildOutline();return new Vector4(_i._uLo,_i._uHi,_i._vLo,_i._vHi);}}
+        public static float FaceEdgeMm(int side)=>_i!=null?_i._edgeRef[side]:0;
+        public static float HeldOffsetMm(int side)=>_i!=null?_i._off[side]:float.NaN;
+        public static bool OffsetChipsShown=>_i!=null&&_i._offChip[0].gameObject.activeSelf;
+        public static void SetOffsetForTest(int side,float mm){if(_i!=null)_i.SetOffset(side,mm);}
+        public static void FreeOffsetForTest(int side){if(_i!=null)_i.FreeOffset(side);}
+        /// <summary>Grab the shape (Move) or a rectangle edge grip (0 +u, 1 +v, 2 -u, 3 -v) as a drag would, and hold it.</summary>
+        public static void GrabForTest(bool edge,int index){if(_i==null)return;_i._drag=Drag.Grip;_i._dragType=edge?G.Edge:G.Move;_i._dragIndex=index;_i._grabOffset=Vector2.zero;_i.HeldNotice();}
+        /// <summary>Drag what is grabbed to t (mm on the plane: the shape's centre for Move, the edge's position for an edge).</summary>
+        public static void DragToForTest(Vector2 t){if(_i==null||_i._drag!=Drag.Grip)return;_i._guideOn[0]=_i._guideOn[1]=false;
+            if(_i._dragType==G.Edge){bool u=_i._dragIndex%2==0;t=u?new Vector2(t.x,_i._c.y):new Vector2(_i._c.x,t.y);}_i.DragGripTo(t);}
+        public static Vector2 ShapeCentreMm=>_i!=null?_i._centre:default;
+        public static void ReleaseForTest(){if(_i!=null&&_i._drag==Drag.Grip)_i.EndDrag(false);}
+        /// <summary>Test hooks: the shape on the plane (kind, size in mm, depth in mm; + adds, - cuts) and the part it edits.</summary>
+        public static float ShapeDepthMm=>_i!=null?_i._depth:0;
+        /// <summary>Cut pulled out of the face: 0 not asked, 1 asking, 2 Extrude chosen, 3 Keep cut chosen.</summary>
+        public static int CutFlipState=>_i!=null?_i._flip:0;
+        /// <summary>Answer the question (the panel's buttons, voice "extrude" / "keep cut").</summary>
+        public static bool AnswerCutFlip(bool extrude){if(!Active||_i._flip!=1)return false;_i.ChooseFlip(extrude);return true;}
+        /// <summary>Test hook: set the depth as a drag of the arrow would (mm, + out of the face, - into it).</summary>
+        public static void SetDepthForTest(float mm){if(!Active)return;_i._depth=mm;_i._upToLabel=null;_i._through=false;_i.Refresh();}
+        /// <summary>Test hook: press Done.</summary>
+        public static void DoneForTest(){if(Active)_i.Commit();}
+        public static float ShapeSizeMm=>_i==null?0:_i._shapeKind==Kind.Rectangle?_i._w:_i._d;
+        public static ParametricModel EditTarget=>_i!=null?_i._target:null;
+        public static bool HasShape=>Active&&_i._hasShape&&_i._mode==Mode.Edit;
+        /// <summary>True while Done is building the exact CAD feature.</summary>
+        public static bool Building=>_i!=null&&_i._busy;
         /// <summary>Cancel and clean up (anything already built stays).</summary>
         public static void End(){if(Active){_i.Close(true);AppStatus.Set("Sketch tool closed");}}
         /// <summary>Voice "through all": the cut goes exactly to the part's farthest face behind the sketch plane.</summary>
@@ -58,7 +132,7 @@ namespace ParametricVR.Interaction
             if(!Active)return false;var t=_i;
             if(t._busy||t._mode!=Mode.Edit||!t._hasShape||t._feat!=Feat.Extrude||t._target==null){AppStatus.Set("Through all · sketch a shape on a part first");return true;}
             foreach(var u in UpToDepths(t._root,t._target,t._outline,t._centre))
-                if(u.label=="through"){t._depth=u.mm;t._upToLabel=u.label;t._captionDirty=true;t.Refresh();AppStatus.Set("Cut through "+t._target.DisplayName+" · "+Mm(-u.mm)+" · Done cuts it");return true;}
+                if(u.label=="through"){t._depth=u.mm;t._upToLabel=u.label;t._through=true;t._captionDirty=true;t.Refresh();AppStatus.Set("Cut through "+t._target.DisplayName+" · "+Mm(-u.mm)+" · Done cuts it");return true;}
             AppStatus.Set("No face of "+t._target.DisplayName+" behind the sketch to cut through to");return true;
         }
         /// <summary>"Up to" depths (survey S7, desktop CAD's Up To / Through All end conditions): faces of any part parallel to
@@ -117,10 +191,36 @@ namespace ParametricVR.Interaction
         static Mesh _sphere;
         Mode _mode;Kind _kind;Drag _drag;int _session;
         bool _captures,_uiPress,_overUi,_busy,_near,_needNeutral,_handMode,_moved,_clickCommit,_trisDirty=true,_captionDirty,_pathFull;
+        // A cut pulled back out of the face (owner 2026-12-06): ask, never switch on our own. _intent: the shape's first
+        // direction on a part (-1 cut, +1 add, 0 not yet); _flip: 0 not asked, 1 asking, 2 chose Extrude, 3 chose Keep cut.
+        int _intent,_flip;Transform _choice;
         // The sketch frame is a child of the design space: local x = sketch x (u), y = plane normal, z = sketch y (v, which
         // is CAD normal × x), in real (unmagnified) metres, so magnifying the workspace never changes a dimension.
         Transform _root,_sweepRoot,_ui,_bar,_barFrame,_cursor;Vector3 _barOffset;bool _barSweep;
+        // Owner, Quest 2026-12-14: "the popup menu blocked the part ... how do I make the right hand menu minimize so I can grab
+        // handles? or at least snap it over someplace to the right side like I can do with the left menu?" The bar now sits to
+        // the right of the plane, a cyan strip under it drags it anywhere (remembered for the session), and - folds it to that
+        // strip with Done.
+        readonly List<GameObject> _barBody=new List<GameObject>();UIButton _barDone,_barFold;static bool _barFolded;
+        static bool _userBarSet;static Vector3 _userBar; // where the user dragged the bar: right, up, toward the head of the plane centre (m)
         ParametricModel _target,_aimTarget,_restore,_sweepSel;string _targetId;float _nextFind;
+        // Started from a face picked on the part (BeginOnFace). Owner, Quest 2026-12-14: after extruding a flange from a picked
+        // face, none of the flange's faces could be picked for the next feature: the tool stayed open waiting for the plane to
+        // be aimed, and face picking is off while it is open. Such a sketch now closes after Done, the part stays selected,
+        // and the next face is clicked exactly like the first.
+        bool _fromFace;
+        // Owner, Quest 2026-12-14: "I liked how the parts snapped to the edges, but it was very finicky to get them to stick
+        // there. if I hold one of the controller buttons, it should make snapping stickier and it should give me a subtle prompt
+        // or reminder about what button to push ... I'd like the ability to add 'offsets' to edges just like in a normal CAD
+        // program. and offsets can be zero for alignment. Those become constraints where I can drag and adjust other parts, but
+        // they hold steady."
+        // Snap lines across the plane (mm): the part's box and the picked face's own edges and centre lines.
+        readonly List<float>[] _lines={new List<float>(),new List<float>()};
+        // The face edges offsets count from (u min, u max, v min, v max, mm) and the held offsets (in from that edge; NaN = free).
+        readonly float[] _edgeRef=new float[4],_off={float.NaN,float.NaN,float.NaN,float.NaN};
+        readonly float[] _stuck={float.NaN,float.NaN},_guideAt=new float[2];readonly bool[] _guideOn=new bool[2];
+        readonly UIButton[] _offChip=new UIButton[4],_offFree=new UIButton[4];readonly LineRenderer[] _offLine=new LineRenderer[4],_guide=new LineRenderer[2];
+        Transform _glow;Material _mGlow;TextMesh _glowLabel;static bool _stickyTest;
         Vector3 _planeLocalPos;Quaternion _planeLocalRot=Quaternion.identity;
         bool _hasFace;readonly float[] _faceLines=new float[6]; // u min/centre/max, v min/centre/max of the part (mm)
         // Shape, in mm on the plane's u/v
@@ -177,6 +277,18 @@ namespace ParametricVR.Interaction
             _cursor=Ball("Sketch cursor",_mCursor);
             _sizeChip=UI3D.Button(_ui,Vector3.zero,new Vector2(.12f,.026f),"",SizeChipClicked);_sizeChip.gameObject.name="Sketch size (click to type)";
             _depthChip=UI3D.Button(_ui,Vector3.zero,new Vector2(.12f,.026f),"",DepthChipClicked);_depthChip.gameObject.name="Sketch depth (click to type)";
+            for(int k=0;k<4;k++)
+            {
+                int side=k;
+                _offChip[k]=UI3D.Button(_ui,Vector3.zero,new Vector2(.072f,.022f),"",()=>OffsetClicked(side));_offChip[k].gameObject.name="Sketch offset "+k+" (click to hold)";
+                _offFree[k]=UI3D.Button(_ui,Vector3.zero,new Vector2(.022f,.022f),"x",()=>FreeOffset(side));_offFree[k].gameObject.name="Sketch offset "+k+" free";
+                _offChip[k].gameObject.SetActive(false);_offFree[k].gameObject.SetActive(false);
+                _offLine[k]=Line("Offset dimension "+k,_root,false,.0006f);_offLine[k].enabled=false;
+            }
+            _thruBtn=UI3D.Button(_ui,Vector3.zero,new Vector2(.1f,.026f),"Through all",ToggleThrough);_thruBtn.gameObject.name="Sketch through all";_thruBtn.gameObject.SetActive(false);
+            for(int k=0;k<_dimLine.Length;k++){_dimLine[k]=Line("Dimension pick "+k,_root,false,.0016f);_dimLine[k].enabled=false;}
+            for(int k=0;k<4;k++){_offEdge[k]=Line("Offset face edge "+k,_root,false,.0013f);_offEdge[k].enabled=false;}
+            for(int a=0;a<2;a++){_guide[a]=Line("Snap guide "+a,_root,false,.0009f);_guide[a].startColor=_guide[a].endColor=new Color(1f,.74f,.3f,.85f);_guide[a].enabled=false;}
             _root.gameObject.SetActive(false);_sweepRoot.gameObject.SetActive(false);_ui.gameObject.SetActive(false);
         }
         void OnDisable(){StopHaptic();}
@@ -237,15 +349,18 @@ namespace ParametricVR.Interaction
             _root.SetParent(space,false);_root.localScale=Vector3.one;
             _sweepRoot.SetParent(space,false);_sweepRoot.localPosition=Vector3.zero;_sweepRoot.localRotation=Quaternion.identity;_sweepRoot.localScale=Vector3.one;
             _loftRoot.SetParent(space,false);_loftRoot.localPosition=Vector3.zero;_loftRoot.localRotation=Quaternion.identity;_loftRoot.localScale=Vector3.one;
-            _feat=Feat.Extrude;ClearLoft();_axisU=0;_rot=0;_cleanupUntil=0;
-            _ui.gameObject.SetActive(true);_kind=_lastKind;_hasShape=false;_depth=0;_upToLabel=null;_pts.Clear();_path.Clear();_target=null;_targetId=null;_lastScale=Scale;
+            _feat=Feat.Extrude;ClearLoft();_axisU=0;_rot=0;_cleanupUntil=0;_fromFace=false;
+            _ui.gameObject.SetActive(true);_kind=_lastKind;_hasShape=false;_depth=0;_upToLabel=null;_through=false;_pts.Clear();_path.Clear();_target=null;_targetId=null;_lastScale=Scale;
+            _intent=0;_flip=0;
             if(sweep)EnterSweep(true);else EnterPlane();
         }
         void Close(bool restoreSelection)
         {
             if(_mode==Mode.Off)return;
             _mode=Mode.Off;_session++;_busy=false;_drag=Drag.None;_captures=false;_hover=-1;StopHaptic();
+            _dimMode=false;_dimPicks.Clear();_dimHover=-1;if(_dimMenu!=null)_dimMenu.gameObject.SetActive(false);
             _root.gameObject.SetActive(false);_sweepRoot.gameObject.SetActive(false);_ui.gameObject.SetActive(false);ClearLoft();_cleanupUntil=0;_midModel=null;_midOn=false;
+            if(_glow!=null)_glow.gameObject.SetActive(false);
             if(restoreSelection&&_restore!=null&&ParametricModel.Selected==null)_restore.Select();
             _target=null;_targetId=null;_restore=null;_aimTarget=null;
         }
@@ -276,7 +391,9 @@ namespace ParametricVR.Interaction
         }
         void SetTarget(ParametricModel model)
         {
-            _target=model;_targetId=model!=null?model.InstanceId:null;_hasFace=false;if(model==null)return;
+            _target=model;_targetId=model!=null?model.InstanceId:null;_hasFace=false;
+            _lines[0].Clear();_lines[1].Clear();ResetRelations();_stuck[0]=_stuck[1]=float.NaN;
+            if(model==null)return;
             var t=model.transform;_planeLocalPos=t.InverseTransformPoint(_root.position);_planeLocalRot=Quaternion.Inverse(t.rotation)*_root.rotation;
             // Face lines (edges and centre of the part's box) as snap targets, only when the plane is square to the part.
             var ln=t.InverseTransformDirection(_root.up);if(Mathf.Max(Mathf.Abs(ln.x),Mathf.Abs(ln.y),Mathf.Abs(ln.z))<.999f)return;
@@ -289,6 +406,27 @@ namespace ParametricVR.Interaction
             }
             var c=_root.InverseTransformPoint(t.TransformPoint(b.center))*1000f;
             _faceLines[0]=u0;_faceLines[1]=c.x;_faceLines[2]=u1;_faceLines[3]=v0;_faceLines[4]=c.z;_faceLines[5]=v1;_hasFace=true;
+            _lines[0].AddRange(new[]{u0,c.x,u1});_lines[1].AddRange(new[]{v0,c.z,v1});
+            _edgeRef[0]=u0;_edgeRef[1]=u1;_edgeRef[2]=v0;_edgeRef[3]=v1;
+            // The face itself (a flange on a plate is smaller than the part): the triangles lying in the sketch plane.
+            if(mesh.isReadable&&mesh.vertexCount<300000)
+            {
+                var verts=mesh.vertices;var tris=mesh.triangles;var m=_root.worldToLocalMatrix*t.localToWorldMatrix;
+                var q=new Vector3[verts.Length];for(int k=0;k<verts.Length;k++)q[k]=m.MultiplyPoint3x4(verts[k])*1000f;
+                float fu0=float.MaxValue,fu1=float.MinValue,fv0=float.MaxValue,fv1=float.MinValue;bool any=false;
+                for(int k=0;k+2<tris.Length;k+=3)
+                {
+                    Vector3 a=q[tris[k]],e=q[tris[k+1]],d=q[tris[k+2]];
+                    if(Mathf.Abs(a.y)>.05f||Mathf.Abs(e.y)>.05f||Mathf.Abs(d.y)>.05f)continue;
+                    any=true;fu0=Mathf.Min(fu0,Mathf.Min(a.x,Mathf.Min(e.x,d.x)));fu1=Mathf.Max(fu1,Mathf.Max(a.x,Mathf.Max(e.x,d.x)));
+                    fv0=Mathf.Min(fv0,Mathf.Min(a.z,Mathf.Min(e.z,d.z)));fv1=Mathf.Max(fv1,Mathf.Max(a.z,Mathf.Max(e.z,d.z)));
+                }
+                if(any&&fu1-fu0>.1f&&fv1-fv0>.1f)
+                {
+                    _lines[0].AddRange(new[]{fu0,(fu0+fu1)*.5f,fu1});_lines[1].AddRange(new[]{fv0,(fv0+fv1)*.5f,fv1});
+                    _edgeRef[0]=fu0;_edgeRef[1]=fu1;_edgeRef[2]=fv0;_edgeRef[3]=fv1;
+                }
+            }
         }
         void ResolveTarget()
         {
@@ -306,7 +444,7 @@ namespace ParametricVR.Interaction
             if(_hapticOn&&Time.unscaledTime>=_hapticEnd)StopHaptic();
             bool xr=RigRefs.IsXR&&RigRefs.RightHand!=null;
             if(!Pointer(out var ray,out bool held,out bool down,out bool up)){_captures=false;return;}
-            _lastRay=ray;ReadStick(out int sx,out int sy);
+            _lastRay=ray;ReadStick(out int sx,out int sy);_guideOn[0]=_guideOn[1]=false;
             if(ControllerToolbelt.QuickOpen||DimensionNumpad.IsOpen||SpatialKeyboard.IsOpen)
             {_captures=false;_overUi=true;if(_drag!=Drag.None)EndDrag(true);_needNeutral=true;return;}
             // Cancel: B with nothing gripped (B while holding a part is GrabManager's undo); Esc on desktop.
@@ -460,10 +598,12 @@ namespace ParametricVR.Interaction
             var t=model.transform;var lp=t.InverseTransformPoint(point);var ln=t.InverseTransformDirection(normal).normalized;
             for(int a=0;a<3;a++)if(Mathf.Abs(ln[a])>.999f){float sign=Mathf.Sign(ln[a]);ln=Vector3.zero;ln[a]=sign;break;}
             var mesh=model.GeometryMesh();
+            // The picked face's own centre lines (a flange on a plate is not centred on the plate; gap review cause 1c).
+            bool hasBox=mesh!=null;var box=hasBox?mesh.bounds:default;if(FeaturePick.FaceBounds(model,lp,ln,out var face)){box=face;hasBox=true;}
             for(int a=0;a<3;a++)
             {
                 if(Mathf.Abs(ln[a])>.5f)continue; // keep the point on the face along the normal
-                if(mesh!=null&&Mathf.Abs(lp[a]-mesh.bounds.center[a])<Mathf.Max(.0015f,mesh.bounds.size[a]*.08f))lp[a]=mesh.bounds.center[a];
+                if(hasBox&&Mathf.Abs(lp[a]-box.center[a])<Mathf.Max(.0015f,box.size[a]*.08f))lp[a]=box.center[a];
                 else lp[a]=Mathf.Round(lp[a]*2000f)/2000f;
             }
             var nc=ToCad(ln);float ax=Mathf.Abs(nc.x),ay=Mathf.Abs(nc.y),az=Mathf.Abs(nc.z);
@@ -512,6 +652,7 @@ namespace ParametricVR.Interaction
         void SketchInput(Ray ray,bool held,bool down,int sx,int sy)
         {
             if(_drag!=Drag.None){if(held)DragUpdate(ray,sy);else EndDrag(false);return;}
+            if(_dimMode){DimInput(ray,down);return;}
             _hover=_mode==Mode.Edit?Pick(ray):-1;
             if(down)
             {
@@ -548,7 +689,7 @@ namespace ParametricVR.Interaction
                     if((uv-_pts[_pts.Count-1]).sqrMagnitude>=1f){_pts.Add(uv);Refresh();} // 1 mm spacing
                     return;
                 }
-                case Drag.Grip:{if(!PlanePoint(ray,_near,out var uv))return;int change=MoveGrip(uv+_grabOffset);if(change==2)Tick();if(change>0)Refresh();return;}
+                case Drag.Grip:{if(!PlanePoint(ray,_near,out var uv))return;DragGripTo(uv+_grabOffset);return;}
                 case Drag.Depth:
                 {
                     if(sy!=0)_fine=Round3(_fine+sy*FineMm());
@@ -557,14 +698,15 @@ namespace ParametricVR.Interaction
                     string label=null;
                     if(_fine==_fine0){float best=.006f/Scale*1000f;foreach(var u in _upTo){float gap=Mathf.Abs(raw-u.mm);if(gap<best){best=gap;value=u.mm;label=u.label;}}}
                     if(label!=_upToLabel){if(label!=null)Haptics.Pulse(.6f,.03f);_upToLabel=label;_captionDirty=true;}
-                    if(value!=_depth){_depth=value;_moved=true;Tick();Refresh();}
+                    if(value!=_depth){_depth=value;_moved=true;_through=false;Tick();Refresh();}
                     return;
                 }
             }
         }
         void EndDrag(bool cancelled)
         {
-            var drag=_drag;_drag=Drag.None;
+            var drag=_drag;_drag=Drag.None;_stuck[0]=_stuck[1]=float.NaN;
+            if(!cancelled&&(drag==Drag.Grip||drag==Drag.Create))HoldAligned();
             switch(drag)
             {
                 case Drag.Create:FinishCreate();break;
@@ -731,7 +873,29 @@ namespace ParametricVR.Interaction
         Vector3 KnobLocal()=>Local(_centre,_depth*.001f+.012f/Scale); // 12 mm (as seen) beyond the top face
         static Vector2 Quadrant(int k)=>new Vector2(k==0||k==3?1:-1,k<2?1:-1);
         static int QuadrantIndex(Vector2 sign)=>sign.y>0?(sign.x>0?0:1):(sign.x>0?3:2);
-        void UpdateGripWorld(){_gripWorld.Clear();foreach(var g in _grips)_gripWorld.Add((g.sweep?_sweepRoot:_root).TransformPoint(g.local));}
+        void UpdateGripWorld()
+        {
+            _gripWorld.Clear();float m=GripSpread/Scale;var c=Local(_centre,0);
+            foreach(var g in _grips)_gripWorld.Add((g.sweep?_sweepRoot:_root).TransformPoint(g.sweep||_mode!=Mode.Edit?g.local:Spread(g,c,m)));
+        }
+        /// <summary>Owner, Quest 2026-12-14: on a small rectangle "the handles all just blurred together. impossible to grab the one I
+        /// wanted". Size grips sit at least 16 mm (as seen) out from the centre along each side (rectangles) or radially (circle,
+        /// polygon), so they stay apart however small the shape; a drag still moves the true edge (no jump).</summary>
+        const float GripSpread=.016f;
+        Vector3 Spread(Grip g,Vector3 c,float m)
+        {
+            var local=g.local;var d=new Vector2(local.x-c.x,local.z-c.z);
+            if(g.type==G.Corner||g.type==G.Edge)
+            {
+                var r=Turn(d,-_rot);
+                if(Mathf.Abs(r.x)>1e-7f)r.x=Mathf.Sign(r.x)*Mathf.Max(Mathf.Abs(r.x),m);
+                if(Mathf.Abs(r.y)>1e-7f)r.y=Mathf.Sign(r.y)*Mathf.Max(Mathf.Abs(r.y),m);
+                d=Turn(r,_rot);
+            }
+            else if(g.type==G.Radius||g.type==G.Vertex&&_shapeKind==Kind.Polygon){float len=d.magnitude;if(len>1e-7f&&len<m)d*=m/len;}
+            else return local;
+            return new Vector3(c.x+d.x,local.y,c.z+d.y);
+        }
         /// <summary>The grip under the ray (or within 3 cm of the controller), or -1.</summary>
         int Pick(Ray ray)
         {
@@ -753,7 +917,7 @@ namespace ParametricVR.Interaction
             if(g.type==G.Depth){BeginDepth(ray,_root.TransformPoint(Local(_centre,0)),false);return;}
             var gripUv=new Vector2(g.local.x,g.local.z)*1000f;
             _grabOffset=PlanePoint(ray,_near,out var uv)?gripUv-uv:Vector2.zero; // no jump when the grip is taken off-centre
-            _dragType=g.type;_dragIndex=g.index;_drag=Drag.Grip;
+            _dragType=g.type;_dragIndex=g.index;_drag=Drag.Grip;HeldNotice();
             if(_shapeKind==Kind.Freehand){_undoPts.Clear();_undoPts.AddRange(_pts);}
         }
         /// <summary>Move the dragged grip to t (mm on the plane). 0 = no change, 1 = visual only, 2 = a snapped value changed.</summary>
@@ -763,7 +927,7 @@ namespace ParametricVR.Interaction
             {
                 case G.Move:
                 {
-                    var p=SnapPos(t);var delta=p-_centre;if(delta.sqrMagnitude<1e-6f)return 0;
+                    var p=SnapMove(t);var delta=p-_centre;if(delta.sqrMagnitude<1e-6f)return 0;
                     if(_shapeKind==Kind.Freehand)for(int k=0;k<_pts.Count;k++)_pts[k]+=delta;else _c+=delta;
                     return 2;
                 }
@@ -853,11 +1017,11 @@ namespace ParametricVR.Interaction
                     else{float l=Mathf.Max(.5f,Round3(_l+a));shift.y=side*(l-_l)*.5f;_l=l;}
                     ShiftRect(shift);break;
                 }
-                case G.Depth:_depth=Mathf.Clamp(Round3(_depth+a),-1000,1000);_upToLabel=null;break;
+                case G.Depth:_depth=Mathf.Clamp(Round3(_depth+a),-1000,1000);_upToLabel=null;_through=false;break;
                 case G.Axis:_axisU=Round3(_axisU+a);break;
                 default:return;
             }
-            Tick();Refresh();
+            Enforce(type==G.Move||type==G.Radius);Tick();Refresh();
         }
         /// <summary>Move the rectangle's centre by a shift given in its own frame (kept on the 0.001 mm grid when not rotated).</summary>
         void ShiftRect(Vector2 shift)
@@ -925,6 +1089,7 @@ namespace ParametricVR.Interaction
         void Refresh()
         {
             if(_mode==Mode.SweepDraw||_mode==Mode.SweepEdit){RefreshSweep();return;}
+            CheckCutFlip();
             BuildOutline();FitPlane();
             float s=Scale;int n=_outline.Count;bool stroke=_drag==Drag.Freehand;
             _outlineLine.enabled=n>=2;
@@ -939,7 +1104,7 @@ namespace ParametricVR.Interaction
             if(_stalk.enabled)
             {
                 _stalk.positionCount=2;_stalk.SetPosition(0,Local(_centre,0));_stalk.SetPosition(1,KnobLocal());
-                var color=_target!=null&&_depth<0?CutColor:Mathf.Abs(_depth)<.05f?new Color(.45f,.9f,1f):AddColor;_stalk.startColor=_stalk.endColor=color;
+                var color=CutLook?CutColor:Mathf.Abs(_depth)<.05f?new Color(.45f,.9f,1f):AddColor;_stalk.startColor=_stalk.endColor=color;
             }
             _captionDirty=true;
         }
@@ -989,7 +1154,7 @@ namespace ParametricVR.Interaction
                 for(int k=0;k<n;k++){int a=k,b=(k+1)%n;_pt.Add(a);_pt.Add(b);_pt.Add(b+n);_pt.Add(a);_pt.Add(b+n);_pt.Add(a+n);}
             }
             _prism.SetVertices(_pv);_prism.SetColors(_pc);_prism.SetTriangles(_pt,0);_prism.RecalculateBounds();
-            _prismR.sharedMaterial=flat?_mFill:_target!=null&&_depth<0?_mCut:_mAdd;
+            _prismR.sharedMaterial=flat?_mFill:CutLook?_mCut:_mAdd;
         }
 
         // ---------- revolve ----------
@@ -998,7 +1163,7 @@ namespace ParametricVR.Interaction
             if(_busy||_mode!=Mode.Shape&&_mode!=Mode.Edit)return;
             if(_sections.Count>0){AppStatus.Set("Finish the loft first (Done), or Cancel it");return;}
             _feat=_feat==Feat.Revolve?Feat.Extrude:Feat.Revolve;
-            if(_feat==Feat.Revolve){_axisU=0;_depth=0;_upToLabel=null;}
+            if(_feat==Feat.Revolve){_axisU=0;_depth=0;_upToLabel=null;_through=false;}
             _planeHalf=0;_trisDirty=true;Refresh();MarkButtons();
             if(_mode==Mode.Edit)EditHint();else ShapeHint();
         }
@@ -1078,7 +1243,7 @@ namespace ParametricVR.Interaction
                 if(_sections.Count>=7){AppStatus.Set("8 sections at most · press Done to build the loft");return;}
                 if(_shapeKind==Kind.Freehand&&Crosses(_pts)){AppStatus.Set("The freehand outline must be one loop that does not cross itself");return;}
                 _sections.Add(CaptureSection());
-                _feat=Feat.Loft;_hasShape=false;_depth=0;_upToLabel=null;_pts.Clear();_grips.Clear();_hover=-1;_cleanupUntil=0;
+                _feat=Feat.Loft;_hasShape=false;_depth=0;_upToLabel=null;_through=false;_pts.Clear();_grips.Clear();_hover=-1;_cleanupUntil=0;
                 EnterPlane();return;
             }
             if(_feat==Feat.Loft&&_sections.Count==0)_feat=Feat.Extrude;
@@ -1194,10 +1359,431 @@ namespace ParametricVR.Interaction
             for(int k=0;k<_outline.Count;k++)best=Mathf.Min(best,SegmentDistance(uv,_outline[k],_outline[(k+1)%_outline.Count]));
             return best>limit;
         }
+        /// <summary>Edge and centre lines pull a point within 2 mm as seen; holding the left trigger (Shift) makes it 6 mm, and a
+        /// point that has snapped stays until pulled 1.8 times that far away.</summary>
         float SnapPos(float mm,int axis)
         {
-            if(_hasFace){float tolerance=(Precise?3f:1.5f)*Mathf.Max(1f,1f/Scale);for(int k=0;k<3;k++){float f=_faceLines[axis*3+k];if(Mathf.Abs(mm-f)<tolerance)return Round3(f);}}
+            if(_hasFace&&_lines[axis].Count>0)
+            {
+                float tol=SnapTolerance,best=tol,pick=float.NaN;
+                foreach(var f in _lines[axis]){float gap=Mathf.Abs(mm-f);if(gap<best){best=gap;pick=f;}}
+                if(!float.IsNaN(_stuck[axis])&&Mathf.Abs(mm-_stuck[axis])<tol*1.8f)pick=_stuck[axis];
+                if(_drag!=Drag.None){_stuck[axis]=pick;if(!float.IsNaN(pick)){_guideOn[axis]=true;_guideAt[axis]=pick;}}
+                if(!float.IsNaN(pick))return Round3(pick);
+            }
             return Snap(mm);
+        }
+        static float SnapTolerance=>(Sticky?6f:2f)*Mathf.Max(1f,1f/Scale);
+        /// <summary>Held left trigger (Shift): the snap button. Coarser grid, stickier edges, and an edge left on a face edge is held there.</summary>
+        static bool Sticky=>Precise||_stickyTest;
+        /// <summary>The whole shape moved to centre t: its edges (either side) or centre snap onto the face's lines.</summary>
+        Vector2 SnapMove(Vector2 t)
+        {
+            var r=new Vector2(Snap(t.x),Snap(t.y));if(!_hasFace)return r;
+            for(int a=0;a<2;a++)
+            {
+                if(_lines[a].Count==0)continue;
+                float tol=SnapTolerance,best=tol,pick=float.NaN,line=0;
+                float lo=(a==0?_uLo:_vLo)-_centre[a],hi=(a==0?_uHi:_vHi)-_centre[a];
+                foreach(var rel in new[]{lo,0f,hi})foreach(var f in _lines[a])
+                {
+                    float gap=Mathf.Abs(t[a]+rel-f);
+                    if(!float.IsNaN(_stuck[a])&&Mathf.Abs(f-_stuck[a])<1e-4f&&gap<tol*1.8f)gap*=.01f; // the line it already sits on wins
+                    if(gap<best){best=gap;pick=f-rel;line=f;}
+                }
+                _stuck[a]=float.IsNaN(pick)?float.NaN:line;
+                if(!float.IsNaN(pick)){r[a]=Round3(pick);_guideOn[a]=true;_guideAt[a]=line;}
+            }
+            return r;
+        }
+
+        // ---------- Dimension: pick edges, then a hold that fits them ----------
+        // Owner, Quest 2026-12-14: "click a constraint or relationship button while in sketch mode, then click 2 or more features
+        // (edges, planes, etc) and be able to apply context specific constraints. like maybe it's a fixed distance between two
+        // edges, or maybe I'm saying two edges need to be the same length. I really had a hard time getting a hole I was trying to
+        // add to be centered." References: 0-3 the shape's sides (left, right, bottom, top on the plane), 4-7 the face's edges,
+        // 8 the whole shape. Holds last while the sketch is open; Done turns them into the feature's values.
+        bool _dimMode,_through,_thruShown;int _dimHover=-1;readonly List<int> _dimPicks=new List<int>();
+        readonly int[] _offRef={0,1,2,3};readonly bool[] _centred=new bool[2];readonly float[] _sizeHeld={float.NaN,float.NaN};bool _equal;float _eqW,_eqL;
+        Transform _dimMenu;TextMesh _dimTitle;UIButton _dimBtn,_thruBtn;readonly UIButton[] _dimOpt=new UIButton[6];readonly System.Action[] _dimAct=new System.Action[6];
+        readonly LineRenderer[] _dimLine=new LineRenderer[6],_offEdge=new LineRenderer[4];
+        static readonly string[] SideNames={"left","right","bottom","top"};
+        static string RefName(int r)=>r<4?"sketch "+SideNames[r]+" edge":r<8?"face "+SideNames[r-4]+" edge":"shape";
+        void BuildDimMenu()
+        {
+            _dimMenu=new GameObject("Sketch dimension menu").transform;_dimMenu.SetParent(_bar,false);
+            UI3D.Quad(_dimMenu,new Vector3(0,.153f,.002f),new Vector2(.345f,.095f),UI3D.PanelColor);
+            _dimTitle=UI3D.Label(_dimMenu,new Vector3(0,.184f,-.002f),"",4.5f,TextAnchor.MiddleCenter);
+            for(int i=0;i<_dimOpt.Length;i++)
+            {
+                int slot=i;
+                _dimOpt[i]=UI3D.Button(_dimMenu,new Vector3(-.112f+.112f*(i%3),i<3?.155f:.122f,-.003f),new Vector2(.106f,.028f),"",()=>{var act=_dimAct[slot];if(act!=null)act();});
+                _dimOpt[i].gameObject.name="Sketch dimension option "+i;
+            }
+            _dimMenu.gameObject.SetActive(false);RefreshDim();
+        }
+        void ToggleDim()
+        {
+            if(!_dimMode&&!OffsetsApply)
+            {AppStatus.Set(_hasShape?"Dimension works on a shape drawn on a part's face and lined up with it (not turned)":"Draw a shape on a part's face first, then Dimension");return;}
+            if(_drag!=Drag.None)EndDrag(true);
+            _dimMode=!_dimMode;_dimPicks.Clear();_dimHover=-1;_hover=-1;RefreshDim();
+            Hint(_dimMode?"Dimension · point at an edge of the shape or the face, or inside the shape, and pull the trigger · pick up to three, then choose what to hold"
+                :"Dimension off · holds stay · drag the grips again");
+        }
+        void DimInput(Ray ray,bool down)
+        {
+            _hover=-1;
+            if(!OffsetsApply){_dimMode=false;_dimPicks.Clear();RefreshDim();return;}
+            _dimHover=DimPick(ray);if(!down)return;
+            if(_dimHover<0){AppStatus.Set("Point at an edge of the shape or of the face, or inside the shape");return;}
+            if(_dimPicks.Contains(_dimHover))_dimPicks.Remove(_dimHover);else{_dimPicks.Add(_dimHover);if(_dimPicks.Count>3)_dimPicks.RemoveAt(0);}
+            Haptics.Pulse(.4f,.02f);RefreshDim();
+        }
+        /// <summary>The reference under the ray: the nearest edge within 7 mm as seen (the shape's sides win ties with a face edge
+        /// they lie on), else the shape when the ray is inside it.</summary>
+        int DimPick(Ray ray)
+        {
+            if(!PlanePoint(ray,NearPlane(),out var p))return -1;
+            float tol=Mathf.Max(.3f,.007f/Mathf.Max(Scale,1e-4f)*1000f),best=tol;int pick=-1;
+            for(int r=4;r<8;r++){Seg(r,out var a,out var b);float d=SegDist(p,a,b);if(d<best){best=d;pick=r;}}
+            var c=new Vector2((_uLo+_uHi)*.5f,(_vLo+_vHi)*.5f);
+            if(_shapeKind==Kind.Rectangle||_shapeKind==Kind.Freehand)
+            {for(int r=0;r<4;r++){Seg(r,out var a,out var b);float d=SegDist(p,a,b);if(d<=best){best=d;pick=r;}}}
+            else
+            {
+                // A circle or polygon: near its outline counts as the side facing that way.
+                var off=p-c;float d=Mathf.Abs(off.magnitude-(_uHi-_uLo)*.5f);
+                if(d<=best){best=d;pick=Mathf.Abs(off.x)>=Mathf.Abs(off.y)?(off.x<0?0:1):(off.y<0?2:3);}
+            }
+            if(Inside(_outline,p)&&(pick<0||(p-c).magnitude<best))pick=8;
+            return pick;
+        }
+        void Seg(int r,out Vector2 a,out Vector2 b)
+        {
+            float u0,u1,v0,v1;
+            if(r<4){u0=_uLo;u1=_uHi;v0=_vLo;v1=_vHi;}else{u0=_edgeRef[0];u1=_edgeRef[1];v0=_edgeRef[2];v1=_edgeRef[3];}
+            switch(r%4)
+            {
+                case 0:a=new Vector2(u0,v0);b=new Vector2(u0,v1);break;
+                case 1:a=new Vector2(u1,v0);b=new Vector2(u1,v1);break;
+                case 2:a=new Vector2(u0,v0);b=new Vector2(u1,v0);break;
+                default:a=new Vector2(u0,v1);b=new Vector2(u1,v1);break;
+            }
+        }
+        static float SegDist(Vector2 p,Vector2 a,Vector2 b){var ab=b-a;float t=ab.sqrMagnitude<1e-9f?0:Mathf.Clamp01(Vector2.Dot(p-a,ab)/ab.sqrMagnitude);return (p-(a+ab*t)).magnitude;}
+        void RefreshDim()
+        {
+            for(int i=0;i<_dimAct.Length;i++)_dimAct[i]=null;
+            if(_dimBtn!=null)_dimBtn.SetSelected(_dimMode);
+            if(_dimMenu==null)return;
+            _dimMenu.gameObject.SetActive(_dimMode&&!_barFolded);if(!_dimMode)return;
+            var options=new List<(string caption,System.Action act)>();string title=DimOptions(options);
+            if(_dimPicks.Count>0&&options.Count<_dimOpt.Length)options.Add(("Clear picks",()=>{_dimPicks.Clear();RefreshDim();}));
+            _dimTitle.text=title;
+            for(int i=0;i<_dimOpt.Length;i++)
+            {
+                bool on=i<options.Count;if(_dimOpt[i].gameObject.activeSelf!=on)_dimOpt[i].gameObject.SetActive(on);
+                if(on){_dimOpt[i].Caption=options[i].caption;_dimAct[i]=options[i].act;}
+            }
+        }
+        /// <summary>The holds that fit what is picked; returns the panel's title.</summary>
+        string DimOptions(List<(string caption,System.Action act)> o)
+        {
+            var sides=new List<int>();var edges=new List<int>();bool shape=false;
+            foreach(var r in _dimPicks){if(r<4)sides.Add(r);else if(r<8)edges.Add(r-4);else shape=true;}
+            string picked=string.Join(" + ",_dimPicks.ConvertAll(RefName));
+            bool rect=_shapeKind==Kind.Rectangle,round=_shapeKind==Kind.Circle;
+            if(_dimPicks.Count==0)
+            {
+                if(_centred[0]||_centred[1])o.Add(("Free centring",()=>{_centred[0]=_centred[1]=false;DimDone("Centring freed");}));
+                if(_equal)o.Add(("Free equal sides",ToggleEqual));
+                if(!float.IsNaN(_sizeHeld[0])||!float.IsNaN(_sizeHeld[1]))o.Add(("Free sizes",()=>{_sizeHeld[0]=_sizeHeld[1]=float.NaN;DimDone("Size holds freed");}));
+                if(AnyHeld)o.Add(("Free all",()=>{ResetRelations();DimDone("Every hold freed · the shape moves freely");}));
+                return "Dimension · pick an edge of the shape or face, or inside the shape";
+            }
+            if(shape&&sides.Count==0)
+            {
+                if(edges.Count==2&&edges[0]/2==edges[1]/2&&edges[0]!=edges[1]){int a=edges[0]/2;o.Add(("Centre between",()=>Centre(a)));}
+                else if(edges.Count==1){int a=edges[0]/2;o.Add((a==0?"Centre left–right":"Centre top–bottom",()=>Centre(a)));}
+                else if(edges.Count==0)
+                {
+                    o.Add(("Centre on face",CentreBoth));o.Add(("Centre left–right",()=>Centre(0)));o.Add(("Centre top–bottom",()=>Centre(1)));
+                    if(_centred[0]||_centred[1])o.Add(("Free centring",()=>{_centred[0]=_centred[1]=false;DimDone("Centring freed");}));
+                }
+                else return picked+"\nPick two opposite face edges to centre between";
+                return picked;
+            }
+            if(sides.Count==1&&edges.Count<=1&&!shape)
+            {
+                int k=sides[0],j=edges.Count==1?edges[0]:k;
+                if(k/2!=j/2)return picked+"\nThose two cross · pick a face edge parallel to it";
+                o.Add((edges.Count==1?"Distance…":"Distance to face edge…",()=>PromptOffset(k,j)));o.Add(("Flush (0)",()=>SetOffsetRef(k,j,0)));
+                if(!float.IsNaN(_off[k]))o.Add(("Free distance",()=>{FreeOffset(k);DimDone("That edge distance is free");}));
+                return picked;
+            }
+            if(sides.Count==1&&edges.Count==2)
+            {
+                int a=sides[0]/2;
+                if(edges[0]/2==a&&edges[1]/2==a&&edges[0]!=edges[1]){o.Add(("Centre between",()=>Centre(a)));return picked;}
+                return picked+"\nPick the two face edges on either side of it";
+            }
+            if(sides.Count==2&&edges.Count==0&&!shape)
+            {
+                int a=sides[0]/2,b=sides[1]/2;
+                if(a==b)
+                {
+                    if(!rect&&!round)return picked+"\nSize holds work on rectangles and circles";
+                    string what=round?"Diameter":a==0?"Width":"Length";
+                    o.Add((what+"…",()=>PromptSize(a)));
+                    if(!float.IsNaN(_sizeHeld[a]))o.Add(("Free "+what.ToLowerInvariant(),()=>{_sizeHeld[a]=float.NaN;if(round)_sizeHeld[1-a]=float.NaN;DimDone(what+" free again");}));
+                    return picked;
+                }
+                if(!rect)return picked+"\nA circle is the same size every way already";
+                o.Add((_equal?"Free equal sides":"Equal length",ToggleEqual));
+                return picked;
+            }
+            if(edges.Count>0&&sides.Count==0)return picked+"\nPick an edge of the shape too, or inside the shape";
+            return picked+"\nNothing to hold for that set · Clear picks and pick again";
+        }
+        void DimDone(string message){_dimPicks.Clear();_captionDirty=true;Refresh();RefreshDim();Haptics.Pulse(.5f,.03f);AppStatus.Set(message);}
+        void PromptOffset(int k,int j)
+        {
+            string unit=DisplayUnits.For("mm");float now=_offRef[k]==j&&!float.IsNaN(_off[k])?_off[k]:Round3(OffsetFrom(k,j));
+            DimensionNumpad.Prompt("Distance from the "+RefName(4+j)+" to the "+RefName(k)+" (0 = flush)",(float)DisplayUnits.Convert(now,"mm",unit),unit,
+                v=>SetOffsetRef(k,j,Mathf.Clamp((float)DisplayUnits.Convert(v,unit,"mm"),-1000,1000)));
+        }
+        void SetOffsetRef(int side,int edge,float mm)
+        {
+            if(!OffsetsApply)return;
+            if(edge/2!=side/2){AppStatus.Set("That face edge crosses this edge · pick a parallel one");return;}
+            string freed=MakeRoom(side/2,side%2==0?"lo":"hi");
+            _offRef[side]=edge;_off[side]=Round3(mm);Enforce(true);
+            DimDone("The "+RefName(side)+" is held "+Mm(_off[side])+" from the "+RefName(4+edge)+freed+" · x on its number frees it");
+        }
+        void PromptSize(int a)
+        {
+            string unit=DisplayUnits.For("mm");bool round=_shapeKind==Kind.Circle;float now=a==0?_uHi-_uLo:_vHi-_vLo;
+            DimensionNumpad.Prompt(round?"Diameter (held)":a==0?"Width, left edge to right edge (held)":"Length, bottom edge to top edge (held)",(float)DisplayUnits.Convert(now,"mm",unit),unit,
+                v=>SetSize(a,Mathf.Clamp((float)DisplayUnits.Convert(v,unit,"mm"),.5f,2000f)));
+        }
+        void SetSize(int a,float mm)
+        {
+            if(!OffsetsApply||!Resizable)return;bool round=_shapeKind==Kind.Circle;
+            string freed=MakeRoom(a,"size");if(round)freed+=MakeRoom(1-a,"size");
+            mm=Round3(mm);_sizeHeld[a]=mm;if(round)_sizeHeld[1-a]=mm;else if(_equal)_sizeHeld[1-a]=float.NaN; // equal sides follow this one
+            Enforce(true);DimDone((round?"Diameter":a==0?"Width":"Length")+" held at "+Mm(mm)+freed);
+        }
+        void Centre(int a)
+        {
+            if(!OffsetsApply)return;string freed=MakeRoom(a,"centre");_centred[a]=true;Enforce(true);
+            DimDone((a==0?"Centred left–right":"Centred top–bottom")+" on the face and held"+freed);
+        }
+        void CentreBoth()
+        {
+            if(!OffsetsApply)return;string freed=MakeRoom(0,"centre")+MakeRoom(1,"centre");_centred[0]=_centred[1]=true;Enforce(true);
+            DimDone("Centred on the face both ways and held"+freed+" · drag an edge and it grows evenly");
+        }
+        void ToggleEqual()
+        {
+            if(!OffsetsApply||_shapeKind!=Kind.Rectangle)return;
+            _equal=!_equal;_eqW=_w;_eqL=_l;
+            if(_equal){if(!Fixed(0)&&!Fixed(1))_l=_w;Enforce(true);BuildOutline();}
+            DimDone(_equal?"Sides held equal · a square "+Mm(_w)+" each way":"Sides free to differ again");
+        }
+        string HoldSuffix()
+        {
+            if(!OffsetsApply)return "";string s="";
+            if(_equal&&_shapeKind==Kind.Rectangle)s+=" · equal";
+            if(!float.IsNaN(_sizeHeld[0])||!float.IsNaN(_sizeHeld[1]))s+=" · held";
+            return s;
+        }
+        void ToggleThrough()
+        {
+            if(_busy||!Active||_target==null)return;
+            if(_through){_through=false;_captionDirty=true;Refresh();AppStatus.Set("Through all off · the cut is "+Mm(Mathf.Abs(_depth))+" deep · drag the arrow or tap the number to change it");return;}
+            if(_flip==3&&_depth>0){_through=true;_captionDirty=true;Refresh();AppStatus.Set("Cut through all beyond the face · Done cuts it");return;}
+            ThroughAll();
+        }
+        /// <summary>Picked and hovered references lit on the plane (amber picked, cyan pointed at), and the face's centre line
+        /// for each centred direction.</summary>
+        void LateDim()
+        {
+            if(_dimMode&&(_mode!=Mode.Edit||!OffsetsApply)&&_drag==Drag.None){_dimMode=false;_dimPicks.Clear();RefreshDim();}
+            float lift=.0011f/Scale;int n=0;
+            if(_dimMode)
+            {
+                foreach(var r in _dimPicks)DimDraw(n++,r,new Color(1f,.74f,.3f,.95f),lift);
+                if(_dimHover>=0&&!_dimPicks.Contains(_dimHover))DimDraw(n++,_dimHover,new Color(.45f,.95f,1f,.95f),lift);
+            }
+            if(OffsetsApply&&_mode==Mode.Edit)for(int a=0;a<2;a++)if(_centred[a]&&n<_dimLine.Length)
+            {
+                float m=(_edgeRef[2*a]+_edgeRef[2*a+1])*.5f;var ln=_dimLine[n++];ln.enabled=true;ln.positionCount=2;ln.startColor=ln.endColor=new Color(1f,.74f,.3f,.55f);
+                ln.SetPosition(0,Local(a==0?new Vector2(m,_edgeRef[2]):new Vector2(_edgeRef[0],m),lift));ln.SetPosition(1,Local(a==0?new Vector2(m,_edgeRef[3]):new Vector2(_edgeRef[1],m),lift));
+            }
+            for(;n<_dimLine.Length;n++)if(_dimLine[n].enabled)_dimLine[n].enabled=false;
+        }
+        void DimDraw(int n,int r,Color colour,float lift)
+        {
+            if(n>=_dimLine.Length)return;var ln=_dimLine[n];ln.enabled=true;ln.startColor=ln.endColor=colour;
+            if(r==8){int count=_outline.Count;ln.positionCount=count+1;for(int k=0;k<=count;k++)ln.SetPosition(k,Local(_outline[k%Mathf.Max(1,count)],lift));return;}
+            Seg(r,out var a,out var b);
+            if(r<4&&_shapeKind!=Kind.Rectangle&&_shapeKind!=Kind.Freehand){var mid=(a+b)*.5f;a=Vector2.Lerp(mid,a,.35f);b=Vector2.Lerp(mid,b,.35f);}
+            ln.positionCount=2;ln.SetPosition(0,Local(a,lift));ln.SetPosition(1,Local(b,lift));
+        }
+
+        // ---------- offsets: held distances from the face's edges ----------
+        bool OffsetsApply=>_hasFace&&_hasShape&&_rot==0&&_mode==Mode.Edit&&_feat==Feat.Extrude;
+        bool AnyHeld{get{for(int k=0;k<4;k++)if(!float.IsNaN(_off[k]))return true;return _centred[0]||_centred[1]||!float.IsNaN(_sizeHeld[0])||!float.IsNaN(_sizeHeld[1])||_equal;}}
+        float SidePos(int k)=>k==0?_uLo:k==1?_uHi:k==2?_vLo:_vHi;
+        /// <summary>Distance of the shape's side <paramref name="k"/> in from face edge <paramref name="j"/> (same direction; 0 u min,
+        /// 1 u max, 2 v min, 3 v max), positive toward the inside of the face.</summary>
+        float OffsetFrom(int k,int j)=>j%2==0?SidePos(k)-_edgeRef[j]:_edgeRef[j]-SidePos(k);
+        float OffsetNow(int side)=>OffsetFrom(side,_offRef[side]);
+        float HeldAt(int k){int j=_offRef[k];return Round3(j%2==0?_edgeRef[j]+_off[k]:_edgeRef[j]-_off[k]);}
+        static string SideName(int side)=>side<2?"side":"end";
+        bool Resizable=>_shapeKind==Kind.Rectangle||_shapeKind==Kind.Circle;
+        /// <summary>Holds on one direction: each edge distance, centring and a held size count one. Two fix a rectangle or circle
+        /// in that direction (place and size); one fixes a polygon or freehand outline, whose size is its own.</summary>
+        int Holds(int a)=>(float.IsNaN(_off[2*a])?0:1)+(float.IsNaN(_off[2*a+1])?0:1)+(_centred[a]?1:0)+(float.IsNaN(_sizeHeld[a])?0:1);
+        int Cap=>Resizable?2:1;
+        bool Fixed(int a)=>Resizable&&Holds(a)>=2;
+        /// <summary>Puts the shape back where its holds say. <paramref name="moving"/>: the whole shape moved or was resized about
+        /// its centre (it shifts); otherwise an edge or corner was dragged (held edges stay and the size gives).</summary>
+        void Enforce(bool moving)
+        {
+            if(!OffsetsApply||!AnyHeld)return;
+            BuildOutline();bool changed=false;
+            if(_equal&&_shapeKind==Kind.Rectangle)
+            {
+                // Equal sides: the direction that is fixed (or that the drag changed most) drives the other.
+                int driver=Fixed(0)?0:Fixed(1)?1:Mathf.Abs(_w-_eqW)>=Mathf.Abs(_l-_eqL)?0:1;
+                changed|=Resolve(driver,_sizeHeld[driver],moving);if(changed)BuildOutline();
+                changed|=Resolve(1-driver,driver==0?_w:_l,moving);
+                _eqW=_w;_eqL=_l;
+            }
+            else
+            {
+                changed|=Resolve(0,_sizeHeld[0],moving);if(changed)BuildOutline();
+                changed|=Resolve(1,_sizeHeld[1],moving);
+            }
+            if(changed){_trisDirty=true;BuildOutline();}
+        }
+        /// <summary>One direction (0 u, 1 v): held edges L / H, centre M on the face, size S; any two settle it.</summary>
+        bool Resolve(int a,float size,bool moving)
+        {
+            float min=a==0?_uLo:_vLo,max=a==0?_uHi:_vHi;
+            float L=float.IsNaN(_off[2*a])?float.NaN:HeldAt(2*a),H=float.IsNaN(_off[2*a+1])?float.NaN:HeldAt(2*a+1);
+            float M=_centred[a]?Round3((_edgeRef[2*a]+_edgeRef[2*a+1])*.5f):float.NaN,S=Resizable?size:float.NaN;
+            bool l=!float.IsNaN(L),h=!float.IsNaN(H),m=!float.IsNaN(M),s=!float.IsNaN(S);
+            if(!l&&!h&&!m&&!s)return false;
+            int dragged=moving?-1:DraggedSide(a);
+            if(l&&h){}
+            else if(l&&s)H=L+S;
+            else if(h&&s)L=H-S;
+            else if(m&&l)H=2*M-L;
+            else if(m&&h)L=2*M-H;
+            else if(m&&s){L=M-S*.5f;H=M+S*.5f;}
+            else if(m)
+            {
+                // Centred: a pulled edge grows the shape both ways; otherwise the shape slides back to the middle.
+                if(_shapeKind==Kind.Rectangle&&dragged>=0){if(dragged%2==1){H=max;L=2*M-H;}else{L=min;H=2*M-L;}}
+                else{Shift(a,M-(min+max)*.5f);return true;}
+            }
+            else if(s)
+            {
+                // Held size: a pulled edge slides the shape (the far edge follows); otherwise it keeps its middle.
+                if(dragged>=0){if(dragged%2==1){H=max;L=H-S;}else{L=min;H=L+S;}}
+                else{float mid=(min+max)*.5f;L=mid-S*.5f;H=mid+S*.5f;}
+            }
+            else if(l)
+            {
+                if(_shapeKind==Kind.Rectangle&&!moving){float far=Mathf.Max(max,L+.5f),span0=far-L;if(a==0)_w=span0;else _l=span0;_c[a]=Round3(L+span0*.5f);}
+                else Shift(a,L-min);
+                return true;
+            }
+            else
+            {
+                if(_shapeKind==Kind.Rectangle&&!moving){float far=Mathf.Min(min,H-.5f),span0=H-far;if(a==0)_w=span0;else _l=span0;_c[a]=Round3(H-span0*.5f);}
+                else Shift(a,H-max);
+                return true;
+            }
+            float span=Mathf.Max(.5f,H-L),mid2=Round3((L+H)*.5f);
+            if(_shapeKind==Kind.Rectangle){if(a==0)_w=Round3(span);else _l=Round3(span);_c[a]=mid2;}
+            else if(_shapeKind==Kind.Circle){_d=Round3(span);_c[a]=mid2;}
+            else Shift(a,mid2-(min+max)*.5f);
+            return true;
+        }
+        /// <summary>The side (0-3) of direction a that the grip being dragged moves, or -1.</summary>
+        int DraggedSide(int a)
+        {
+            if(_drag!=Drag.Grip||_shapeKind!=Kind.Rectangle)return -1;
+            if(_dragType==G.Edge){int side=_dragIndex==0?1:_dragIndex==2?0:_dragIndex==1?3:2;return side/2==a?side:-1;}
+            if(_dragType==G.Corner){var q=Quadrant(_dragIndex);return a==0?(q.x>0?1:0):(q.y>0?3:2);}
+            return -1;
+        }
+        /// <summary>Frees the oldest-kind hold on direction a when adding one would over-define it; says what was freed.</summary>
+        string MakeRoom(int a,string adding)
+        {
+            string freed="";
+            for(int guard=0;guard<4;guard++)
+            {
+                bool already=adding=="size"&&!float.IsNaN(_sizeHeld[a])||adding=="centre"&&_centred[a]||adding=="lo"&&!float.IsNaN(_off[2*a])||adding=="hi"&&!float.IsNaN(_off[2*a+1]);
+                if(Holds(a)-(already?1:0)<Cap)break;
+                if(!float.IsNaN(_sizeHeld[a])&&adding!="size"){_sizeHeld[a]=float.NaN;if(_shapeKind==Kind.Circle)_sizeHeld[1-a]=float.NaN;freed=" · its size hold was freed";}
+                else if(_centred[a]&&adding!="centre"){_centred[a]=false;freed=" · its centring was freed";}
+                else if(!float.IsNaN(_off[2*a])&&adding!="lo"){_off[2*a]=float.NaN;_offRef[2*a]=2*a;freed=" · the other edge distance was freed";}
+                else if(!float.IsNaN(_off[2*a+1])&&adding!="hi"){_off[2*a+1]=float.NaN;_offRef[2*a+1]=2*a+1;freed=" · the other edge distance was freed";}
+                else break;
+            }
+            return freed;
+        }
+        void ResetRelations()
+        {
+            for(int k=0;k<4;k++){_off[k]=float.NaN;_offRef[k]=k;}
+            _centred[0]=_centred[1]=false;_sizeHeld[0]=_sizeHeld[1]=float.NaN;_equal=false;_dimPicks.Clear();_dimHover=-1;
+        }
+        void Shift(int a,float d)
+        {
+            if(Mathf.Abs(d)<1e-5f)return;
+            if(_shapeKind==Kind.Freehand)for(int k=0;k<_pts.Count;k++){var q=_pts[k];q[a]=Round3(q[a]+d);_pts[k]=q;}else _c[a]=Round3(_c[a]+d);
+        }
+        void OffsetClicked(int side)
+        {
+            if(_busy||!OffsetsApply)return;string unit=DisplayUnits.For("mm");
+            float now=float.IsNaN(_off[side])?OffsetNow(side):_off[side];
+            DimensionNumpad.Prompt("Distance from the "+RefName(4+_offRef[side])+" (0 = flush)",(float)DisplayUnits.Convert(now,"mm",unit),unit,
+                v=>SetOffset(side,Mathf.Clamp((float)DisplayUnits.Convert(v,unit,"mm"),-1000,1000)));
+        }
+        void SetOffset(int side,float mm)
+        {
+            SetOffsetRef(side,_offRef[side],mm);
+        }
+        void FreeOffset(int side)
+        {
+            if(float.IsNaN(_off[side]))return;_off[side]=float.NaN;_offRef[side]=side;_captionDirty=true;Refresh();RefreshDim();
+            AppStatus.Set("That edge is free again");
+        }
+        /// <summary>Snap button held when a drag ends: every edge left exactly on a face edge is held there (offset 0).</summary>
+        void HoldAligned()
+        {
+            if(!Sticky||!OffsetsApply)return;BuildOutline();int held=0;
+            for(int k=0;k<4;k++)if(float.IsNaN(_off[k])&&Mathf.Abs(OffsetNow(k))<1e-3f&&Holds(k/2)<Cap){_off[k]=0;held++;}
+            if(held>0){_captionDirty=true;AppStatus.Set((held==1?"Edge":held+" edges")+" flush with the face edge and held (offset 0) · tap a number to change it, x frees it");}
+        }
+        void HeldNotice()
+        {
+            if(!OffsetsApply||!AnyHeld)return;
+            int side=-1;
+            if(_dragType==G.Edge&&_shapeKind==Kind.Rectangle)side=_dragIndex==0?1:_dragIndex==2?0:_dragIndex==1?3:2;
+            if(side>=0&&!float.IsNaN(_off[side])){AppStatus.Set("This edge is held "+Mm(_off[side])+" from the face edge · tap its number to change it, x frees it");return;}
+            if(_dragType==G.Move)AppStatus.Set("Held offsets keep the shape from moving that way · x on an offset frees it");
+        }
+        void DragGripTo(Vector2 t)
+        {
+            int change=MoveGrip(t);
+            if(change>0)Enforce(_dragType==G.Move||_dragType==G.Radius);
+            if(change==2)Tick();if(change>0)Refresh();
         }
         Vector2 SnapPos(Vector2 p)=>new Vector2(SnapPos(p.x,0),SnapPos(p.y,1));
         static bool Precise=>RigRefs.IsXR?OVRInput.Get(OVRInput.Button.PrimaryIndexTrigger,OVRInput.Controller.LTouch):Input.GetKey(KeyCode.LeftShift)||Input.GetKey(KeyCode.RightShift);
@@ -1252,7 +1838,44 @@ namespace ParametricVR.Interaction
                 Tile("check","Done",-.05f,y1,UI3D.RunTint,Commit);Tile("cancel","Cancel",.05f,y1,UI3D.DangerTint,End);
             }
             _hint=UI3D.Label(_bar,new Vector3(0,-.075f,-.004f),"",5f,TextAnchor.MiddleCenter);
+            _choice=null;
+            if(!sweep)
+            {
+                _choice=new GameObject("Sketch cut choice").transform;_choice.SetParent(_bar,false);
+                UI3D.Quad(_choice,new Vector3(0,.118f,.002f),new Vector2(.30f,.072f),UI3D.PanelColor);
+                UI3D.Label(_choice,new Vector3(0,.138f,-.002f),"This cut now goes out of the face",5.5f,TextAnchor.MiddleCenter);
+                var extrude=UI3D.Button(_choice,new Vector3(-.072f,.104f,-.003f),new Vector2(.13f,.03f),"Extrude",()=>ChooseFlip(true));extrude.gameObject.name="Sketch choice Extrude";
+                var keep=UI3D.Button(_choice,new Vector3(.072f,.104f,-.003f),new Vector2(.13f,.03f),"Keep cut",()=>ChooseFlip(false));keep.gameObject.name="Sketch choice Keep cut";
+                _choice.gameObject.SetActive(_flip==1);
+            }
+            BuildBarFooter();
         }
+        /// <summary>The cut started into the face; once it is pulled back out, ask whether it becomes an extrusion or stays a
+        /// cut that removes what it reaches beyond the face (owner: "I may want to cut away from a plane, just need to get all
+        /// the way over to a neighboring feature"). Never switched automatically; Done waits for the answer.</summary>
+        void CheckCutFlip()
+        {
+            bool applies=_target!=null&&_feat==Feat.Extrude&&_mode==Mode.Edit&&_hasShape;
+            if(applies)
+            {
+                if(_intent==0&&Mathf.Abs(_depth)>=.05f)_intent=_depth<0?-1:1;
+                if(_depth<-.04f&&_flip==1)_flip=0; // pushed back in before answering: an ordinary cut again
+                if(_flip==0&&_intent<0&&_depth>.04f)
+                {
+                    _flip=1;Haptics.Pulse(.7f,.06f);
+                    AppStatus.Set("The cut is now pulled out of the face · Extrude (add material) or Keep cut (remove what it reaches past the face)?");
+                }
+            }
+            else if(_flip==1)_flip=0;
+            if(_choice!=null)_choice.gameObject.SetActive(applies&&_flip==1);
+        }
+        void ChooseFlip(bool extrude)
+        {
+            if(_flip!=1)return;_flip=extrude?2:3;if(_choice!=null)_choice.gameObject.SetActive(false);Tick();_captionDirty=true;Refresh();
+            AppStatus.Set(extrude?"Extrude · Done adds "+Mm(Mathf.Abs(_depth))+" out of the face"
+                :"Keep cut · Done removes what the shape reaches up to "+Mm(Mathf.Abs(_depth))+" past the face (push it back in for an ordinary cut)");
+        }
+        bool CutLook=>_target!=null&&(_depth<0||_depth>0&&(_flip==1||_flip==3));
         void Tile(string glyph,string caption,float x,float y,Color tint,Action action)
         {_buttons[glyph]=UI3D.IconButton(_bar,new Vector3(x,y,-.004f),new Vector2(.058f,.058f),glyph,caption,action,tint);}
         void MarkButtons()
@@ -1263,10 +1886,49 @@ namespace ParametricVR.Interaction
         /// <summary>Bar below the sketch (toward the viewer), carried with the plane or design space at a constant size.</summary>
         void LayoutBar(Transform frame,Vector3 anchor,float halfWorld)
         {
-            var head=RigRefs.Head;var toHead=head!=null?(head.position-anchor).normalized:Vector3.back;
-            var down=Vector3.ProjectOnPlane(Vector3.down,toHead);down=down.sqrMagnitude>1e-4f?down.normalized:-frame.up;
-            var pos=anchor+toHead*.06f+down*(halfWorld+.1f);
+            BarAxes(anchor,out var right,out var up,out var toHead);
+            // Beside the plane on the right, never in front of it (it blocked the part); where the user last put it if they moved it.
+            var pos=_userBarSet?anchor+right*_userBar.x+up*_userBar.y+toHead*_userBar.z:anchor+right*(halfWorld+.2f)+toHead*.03f;
             _barFrame=frame;_barOffset=Quaternion.Inverse(frame.rotation)*(pos-frame.position);_bar.gameObject.SetActive(true);
+        }
+        static void BarAxes(Vector3 anchor,out Vector3 right,out Vector3 up,out Vector3 toHead)
+        {
+            var head=RigRefs.Head;toHead=head!=null?(head.position-anchor).normalized:Vector3.back;
+            right=head!=null?Vector3.ProjectOnPlane(head.right,toHead):Vector3.zero;if(right.sqrMagnitude<1e-4f)right=Vector3.Cross(toHead,Vector3.up);
+            if(right.sqrMagnitude<1e-4f)right=Vector3.right;right.Normalize();up=Vector3.Cross(toHead,right).normalized;if(Vector3.Dot(up,Vector3.up)<0)up=-up;
+        }
+        /// <summary>Cyan strip under the bar (drag to move it), Done, and - / + to fold the bar down to that strip.</summary>
+        void BuildBarFooter()
+        {
+            _barBody.Clear();foreach(Transform child in _bar)if(_choice==null||child!=_choice)_barBody.Add(child.gameObject);
+            var grip=new GameObject("Move sketch bar");grip.transform.SetParent(_bar,false);grip.transform.localPosition=new Vector3(-.055f,-.11f,-.004f);grip.layer=5;
+            var box=grip.AddComponent<BoxCollider>();box.size=new Vector3(.2f,.045f,.02f);
+            UI3D.Quad(grip.transform,Vector3.zero,new Vector2(.2f,.02f),new Color(.1f,.7f,.85f));
+            grip.AddComponent<SketchBarHandle>().Tool=this;
+            _barDone=UI3D.Button(_bar,new Vector3(.08f,-.11f,-.004f),new Vector2(.07f,.034f),"Done",Commit);_barDone.gameObject.name="Sketch bar Done";
+            _barFold=UI3D.Button(_bar,new Vector3(.15f,-.11f,-.004f),new Vector2(.042f,.034f),"-",ToggleBar);_barFold.gameObject.name="Sketch bar minimise";
+            _dimBtn=UI3D.Button(_bar,new Vector3(.086f,-.11f,-.004f),new Vector2(.08f,.034f),"Dimension",ToggleDim);_dimBtn.gameObject.name="Sketch Dimension";
+            BuildDimMenu();
+            ApplyBarFold();
+        }
+        void ToggleBar(){_barFolded=!_barFolded;ApplyBarFold();AppStatus.Set(_barFolded?"Sketch bar folded · + opens it · drag the cyan strip to move it":"Sketch bar open · - folds it · drag the cyan strip to move it");}
+        void ApplyBarFold()
+        {
+            foreach(var go in _barBody)if(go!=null)go.SetActive(!_barFolded);
+            if(_barDone!=null)_barDone.gameObject.SetActive(_barFolded);if(_barFold!=null)_barFold.Caption=_barFolded?"+":"-";
+            if(_dimBtn!=null)_dimBtn.gameObject.SetActive(!_barFolded&&!_barSweep);if(_dimMenu!=null)_dimMenu.gameObject.SetActive(_dimMode&&!_barFolded);
+        }
+        /// <summary>The cyan strip dragged: the bar follows the ray, keeping its place beside the plane.</summary>
+        internal void BarDragged(Vector3 stripAt,Transform strip)
+        {
+            if(_bar==null||_barFrame==null)return;_bar.position+=stripAt-strip.position;
+            _barOffset=Quaternion.Inverse(_barFrame.rotation)*(_bar.position-_barFrame.position);
+        }
+        internal void BarDropped()
+        {
+            if(_bar==null)return;BarAxes(_root.position,out var right,out var up,out var toHead);var d=_bar.position-_root.position;
+            _userBar=new Vector3(Vector3.Dot(d,right),Vector3.Dot(d,up),Vector3.Dot(d,toHead));_userBarSet=true;
+            AppStatus.Set("Sketch bar moved · it opens there next time · - folds it");
         }
         void RepickPlane(){if(_busy)return;EnterPlane();if(_hasShape)AppStatus.Set("Aim the plane again · the shape moves with it");}
         void Hint(string text){if(_hint!=null)_hint.text=text;AppStatus.Set(text.Replace('\n',' '));}
@@ -1289,14 +1951,14 @@ namespace ParametricVR.Interaction
                 Hint("Loft section "+(_sections.Count+1)+" · amber grips resize · Loft stores it and aims the next plane"+(_sections.Count>0?"\nDone builds a new part through all "+(_sections.Count+1)+" sections":""));return;
             }
             Hint((_target!=null?"Pull the arrow or the shape out = add · push in = cut (snaps up to faces, through)":"Pull the arrow or the shape = new part height (snaps up to faces)")+
-                 "\nAmber grips resize · L-trigger 1 mm · stick 0.1 mm"+(_shapeKind==Kind.Polygon?" · stick up/down on it: sides":_shapeKind==Kind.Rectangle?" · stick up/down on it: corners":"")+" · Done");
+                 "\nAmber grips resize · hold L-trigger: sticky edge snap · tap an edge distance to hold it · stick 0.1 mm"+(_shapeKind==Kind.Polygon?" · stick up/down on it: sides":_shapeKind==Kind.Rectangle?" · stick up/down on it: corners":"")+" · Done");
         }
 
         // ---------- value chips (click = numpad) ----------
         void SizeChipClicked()
         {
             if(_busy)return;string unit=DisplayUnits.For("mm");
-            void Ask(string title,float mm,Action<float> set)=>DimensionNumpad.Prompt(title,(float)DisplayUnits.Convert(mm,"mm",unit),unit,v=>{set((float)DisplayUnits.Convert(v,unit,"mm"));_trisDirty=true;Refresh();});
+            void Ask(string title,float mm,Action<float> set)=>DimensionNumpad.Prompt(title,(float)DisplayUnits.Convert(mm,"mm",unit),unit,v=>{set((float)DisplayUnits.Convert(v,unit,"mm"));Enforce(true);_trisDirty=true;Refresh();});
             if(_mode==Mode.SweepEdit)
             {
                 if(_sweepRect)Ask("Profile width",_sw,v=>{_sw=Mathf.Clamp(v,.5f,200);Ask("Profile height",_sh,h=>_sh=Mathf.Clamp(h,.5f,200));});
@@ -1322,7 +1984,7 @@ namespace ParametricVR.Interaction
             }
             string unit=DisplayUnits.For("mm");
             DimensionNumpad.Prompt(_target!=null?"Depth (+ adds, - cuts)":"New part height",(float)DisplayUnits.Convert(_depth,"mm",unit),unit,
-                v=>{_depth=Mathf.Clamp((float)DisplayUnits.Convert(v,unit,"mm"),-1000,1000);_upToLabel=null;Refresh();});
+                v=>{_depth=Mathf.Clamp((float)DisplayUnits.Convert(v,unit,"mm"),-1000,1000);_upToLabel=null;_through=false;Refresh();});
         }
         string SizeText()
         {
@@ -1340,7 +2002,10 @@ namespace ParametricVR.Interaction
             if(_feat==Feat.Revolve)return "Revolve "+_angle.ToString("0.#",System.Globalization.CultureInfo.InvariantCulture)+"°";
             string upTo=_upToLabel!=null?" · "+_upToLabel:"";
             if(_target==null)return "Height "+Mm(Mathf.Abs(_depth))+upTo;
+            if(_through&&(_depth<0||_flip==3))return _depth>0?"Cut through all beyond the face":"Cut through all";
             if(Mathf.Abs(_depth)<.05f)return "Pull out / push in";
+            if(_depth>0&&_flip==1)return "+"+Mm(_depth)+" · Extrude or Keep cut?";
+            if(_depth>0&&_flip==3)return "+"+Mm(_depth)+" cut beyond the face"+upTo;
             return (_depth>0?"+"+Mm(_depth)+" add":"-"+Mm(-_depth)+" cut")+upTo;
         }
         static string Mm(float v)=>UnitsUtil.Format(v,"mm");
@@ -1369,7 +2034,7 @@ namespace ParametricVR.Interaction
                 var g=_grips[k];bool hot=k==_hover||(_drag==Drag.Grip||_drag==Drag.Depth)&&g.type==_dragType&&g.index==_dragIndex;
                 float size=(g.type==G.Move?.75f:g.type==G.Vertex&&_shapeKind==Kind.Freehand&&!g.sweep?.6f:1f)*(hot?1.6f:1f)*.011f;
                 _pool[k].position=_gripWorld[k];_pool[k].localScale=new Vector3(size,size,size);
-                _poolR[k].sharedMaterial=hot?_mGripHot:g.type==G.Move?_mMove:g.type==G.Axis?_mAxis:g.type==G.Depth?(_target!=null&&_depth<0?_mDepthCut:_mDepthAdd):_mGrip;
+                _poolR[k].sharedMaterial=hot?_mGripHot:g.type==G.Move?_mMove:g.type==G.Axis?_mAxis:g.type==G.Depth?(CutLook?_mDepthCut:_mDepthAdd):_mGrip;
             }
             // Up-to marks on the depth line while the depth is dragged (the one it sits on is larger)
             int marks=_drag==Drag.Depth?Mathf.Min(_upTo.Count,12):0;
@@ -1392,7 +2057,7 @@ namespace ParametricVR.Interaction
             if(_cursor.gameObject.activeSelf!=cursor)_cursor.gameObject.SetActive(cursor);if(cursor)_cursor.localScale=Vector3.one*.006f;
             // Bar and value chips face the user
             if(_bar!=null&&_bar.gameObject.activeSelf&&_barFrame!=null){_bar.position=_barFrame.position+_barFrame.rotation*_barOffset;Face(_bar,head);}
-            bool sizeOn=_mode==Mode.Edit&&_hasShape||_mode==Mode.SweepEdit,depthOn=_mode==Mode.Edit&&_hasShape&&_feat!=Feat.Loft; // revolve: the angle chip
+            bool sizeOn=(_mode==Mode.Edit&&_hasShape||_mode==Mode.SweepEdit)&&_drag!=Drag.Depth,depthOn=_mode==Mode.Edit&&_hasShape&&_feat!=Feat.Loft&&_drag!=Drag.Grip; // revolve: the angle chip
             if(_sizeChip.gameObject.activeSelf!=sizeOn)_sizeChip.gameObject.SetActive(sizeOn);
             if(_depthChip.gameObject.activeSelf!=depthOn)_depthChip.gameObject.SetActive(depthOn);
             var up=head!=null?head.up:Vector3.up;var right=head!=null?head.right:Vector3.right;
@@ -1405,8 +2070,82 @@ namespace ParametricVR.Interaction
                 _sizeChip.transform.position=at-up*(radius+.03f)+toHead*.02f;Face(_sizeChip.transform,head);
             }
             if(depthOn){var knob=_root.TransformPoint(_feat==Feat.Revolve?AxisLocal():KnobLocal());_depthChip.transform.position=knob+right*.075f;Face(_depthChip.transform,head);}
-            if(_captionDirty||_units!=DisplayUnits.Revision) // strings only when a value or the unit system changed
-            {_captionDirty=false;_units=DisplayUnits.Revision;_sizeChip.Caption=SizeText();_depthChip.Caption=DepthText();}
+            // Through all, under the depth number whenever the sketch cuts (owner: "for cuts, I should be able to set through all").
+            bool thruOn=depthOn&&_feat==Feat.Extrude&&_target!=null&&(_depth<-.05f||_flip==3)&&_drag!=Drag.Depth;
+            if(_thruBtn.gameObject.activeSelf!=thruOn)_thruBtn.gameObject.SetActive(thruOn);
+            if(thruOn){_thruBtn.transform.position=_depthChip.transform.position-up*.032f;Face(_thruBtn.transform,head);if(_thruShown!=_through){_thruShown=_through;_thruBtn.SetSelected(_through);_thruBtn.Caption=_through?"Through all ✓":"Through all";}}
+            bool captions=_captionDirty||_units!=DisplayUnits.Revision;
+            if(captions) // strings only when a value or the unit system changed
+            {_captionDirty=false;_units=DisplayUnits.Revision;_sizeChip.Caption=SizeText()+HoldSuffix();_depthChip.Caption=DepthText();}
+            LateOffsets(head,up,right,captions);LateGuides();LateGlow(head);LateDim();
+        }
+        /// <summary>Distances from the face edges: a dimension line and a number per side (amber and "held" when held).</summary>
+        void LateOffsets(Transform head,Vector3 up,Vector3 right,bool captions)
+        {
+            bool apply=OffsetsApply&&_drag!=Drag.Depth;float s=Scale,lift=.0007f/s;
+            // Context, not clutter (owner: "labels for all of it were too dense"): a distance shows while its edge is pointed at or
+            // dragged, all four while the shape moves, and a held one always.
+            bool moving=_drag==Drag.Grip&&_dragType==G.Move||_drag==Drag.Create;
+            int focus=_drag==Drag.Grip?-2:_hover;
+            for(int k=0;k<4;k++)
+            {
+                bool on=apply&&(!float.IsNaN(_off[k])||moving||_centred[k/2]||SideFocused(k,focus));
+                if(_offChip[k].gameObject.activeSelf!=on)_offChip[k].gameObject.SetActive(on);
+                bool free=on&&!float.IsNaN(_off[k]);if(_offFree[k].gameObject.activeSelf!=free)_offFree[k].gameObject.SetActive(free);
+                _offLine[k].enabled=on;_offEdge[k].enabled=on;if(!on)continue;
+                bool alongU=k<2;float edge=_edgeRef[_offRef[k]],shape=k==0?_uLo:k==1?_uHi:k==2?_vLo:_vHi,across=alongU?(_vLo+_vHi)*.5f:(_uLo+_uHi)*.5f;
+                Vector2 a=alongU?new Vector2(edge,across):new Vector2(across,edge),b=alongU?new Vector2(shape,across):new Vector2(across,shape);
+                _offLine[k].positionCount=2;_offLine[k].SetPosition(0,Local(a,lift));_offLine[k].SetPosition(1,Local(b,lift));
+                bool held=!float.IsNaN(_off[k]);_offLine[k].startColor=_offLine[k].endColor=held?new Color(1f,.74f,.3f,.95f):new Color(.6f,.88f,1f,.55f);
+                // Which face edge the distance is from (owner: "it's not clear which edge i'm offsetting"): that edge lit in the same colour.
+                {Seg(4+_offRef[k],out var f0,out var f1);_offEdge[k].positionCount=2;_offEdge[k].SetPosition(0,Local(f0,lift));_offEdge[k].SetPosition(1,Local(f1,lift));_offEdge[k].startColor=_offEdge[k].endColor=_offLine[k].startColor;}
+                var at=_root.TransformPoint(Local((a+b)*.5f,lift));var toHead=head!=null?(head.position-at).normalized:Vector3.back;
+                _offChip[k].transform.position=at+toHead*.015f+up*.014f;Face(_offChip[k].transform,head);
+                if(free){_offFree[k].transform.position=_offChip[k].transform.position+right*.049f;Face(_offFree[k].transform,head);}
+                if(captions||_drag!=Drag.None){string text=(held?"held ":_centred[k/2]?"= ":"")+Mm(held?_off[k]:Round3(OffsetNow(k)));if(_offChip[k].Caption!=text)_offChip[k].Caption=text;}
+            }
+        }
+        /// <summary>The grip pointed at (index) or dragged (-2) works on side k: an edge grip of that side or a corner touching it.</summary>
+        bool SideFocused(int side,int index)
+        {
+            G type;int at;
+            if(index==-2){type=_dragType;at=_dragIndex;}else if(index>=0&&index<_grips.Count){type=_grips[index].type;at=_grips[index].index;}else return false;
+            if(_shapeKind!=Kind.Rectangle)return type==G.Radius||type==G.Vertex;
+            if(type==G.Edge)return side==(at==0?1:at==2?0:at==1?3:2);
+            if(type==G.Corner){var q=Quadrant(at);return side==(q.x>0?1:0)||side==(q.y>0?3:2);}
+            return false;
+        }
+        /// <summary>The face line a drag has snapped onto, drawn across the plane.</summary>
+        void LateGuides()
+        {
+            float half=_planeHalf*1000f,lift=.0009f/Scale;
+            for(int a=0;a<2;a++)
+            {
+                bool on=_drag!=Drag.None&&_guideOn[a]&&(_mode==Mode.Edit||_mode==Mode.Shape);_guide[a].enabled=on;if(!on)continue;
+                float v=_guideAt[a];_guide[a].positionCount=2;
+                _guide[a].SetPosition(0,Local(a==0?new Vector2(v,-half):new Vector2(-half,v),lift));_guide[a].SetPosition(1,Local(a==0?new Vector2(v,half):new Vector2(half,v),lift));
+            }
+        }
+        /// <summary>While a sketch grip is dragged, the left trigger (the snap button) glows faintly with "Hold · snap";
+        /// held, it glows bright and reads "Snap held".</summary>
+        void LateGlow(Transform head)
+        {
+            var hand=RigRefs.LeftHand;
+            bool on=hand!=null&&(_mode==Mode.Edit||_mode==Mode.Shape)&&_hasFace&&(_drag==Drag.Grip||_drag==Drag.Create);
+            if(on&&_glow==null)
+            {
+                _mGlow=Mat(new Color(1f,.74f,.3f,.25f));
+                _glow=new GameObject("Snap button glow").transform;
+                var ball=Ball("Snap button glow ball",_mGlow);ball.SetParent(_glow,false);ball.localPosition=Vector3.zero;ball.localScale=Vector3.one*.024f;ball.gameObject.SetActive(true);
+                _glowLabel=UI3D.Label(_glow,new Vector3(-.022f,.004f,0),"Hold · snap",4.5f,TextAnchor.MiddleRight,new Color(1f,.85f,.6f));
+            }
+            if(_glow==null)return;
+            if(on&&_glow.parent!=hand){_glow.SetParent(hand,false);_glow.localPosition=new Vector3(0,-.015f,.035f);_glow.localRotation=Quaternion.identity;}
+            if(_glow.gameObject.activeSelf!=on)_glow.gameObject.SetActive(on);if(!on)return;
+            bool held=Sticky;
+            _mGlow.color=new Color(1f,.74f,.3f,held?.55f:.16f+.08f*Mathf.Sin(Time.unscaledTime*4f));
+            string text=held?"Snap held":"Hold · snap";if(_glowLabel.text!=text)_glowLabel.text=text;
+            Face(_glowLabel.transform,head);
         }
         static void Face(Transform t,Transform head){if(head!=null)t.rotation=Quaternion.LookRotation(t.position-head.position,Vector3.up);}
 
@@ -1547,6 +2286,10 @@ namespace ParametricVR.Interaction
             if(_busy)return;
             if(AssemblySystem.IsSimulating){AppStatus.Set("Pause physics before building CAD");return;}
             if(BackendClient.Instance==null){AppStatus.Set("Backend client unavailable");return;}
+            // Clay takes sketched extrudes and cuts as exact features; turned, lofted and swept solids need a CAD part.
+            bool shaped=_feat==Feat.Loft&&(_mode==Mode.Edit||_mode==Mode.Shape)||_feat==Feat.Revolve&&_mode==Mode.Edit||_mode==Mode.SweepEdit;
+            if(shaped&&_target!=null&&Sculpt.SculptBody.IsClay(_target))
+            {AppStatus.Set((_feat==Feat.Revolve?"Revolve":_feat==Feat.Loft?"Loft":"Sweep")+" can't merge into sculpted clay · sketch it off the clay to make a separate part, or use Extrude / Cut on the clay");return;}
             if(_feat==Feat.Loft&&(_mode==Mode.Edit||_mode==Mode.Shape))
             {
                 string problem=LoftProblem();if(problem!=null){AppStatus.Set(problem);return;}
@@ -1560,6 +2303,7 @@ namespace ParametricVR.Interaction
             else if(_mode==Mode.Edit)
             {
                 string problem=SketchProblem();if(problem!=null){AppStatus.Set(problem);return;}
+                if(_flip==1){AppStatus.Set("The cut is pulled out of the face · choose Extrude or Keep cut first");Haptics.Pulse(.5f,.04f);return;}
                 _busy=true;_drag=Drag.None;BackendClient.Instance.StartCoroutine(CommitSketch(_session)); // survives hidden panels
             }
             else if(_mode==Mode.SweepEdit){_busy=true;_drag=Drag.None;BackendClient.Instance.StartCoroutine(CommitSweep(_session));}
@@ -1589,11 +2333,18 @@ namespace ParametricVR.Interaction
         {
             // Everything is measured now, in the part's own frame: moving the part while the kernel works changes nothing.
             var model=_target;var centre=_root.TransformPoint(Local(_centre,0));var n=_root.up;var x=FrameX();
-            string profile=ProfileName;float depth=Round2(_depth);var kind=_shapeKind;string size=SizeText();
+            string profile=ProfileName;float depth=Round2(_depth);var kind=_shapeKind;string size=SizeText();bool cutOut=_flip==3&&depth>0;
             float? diameter=kind==Kind.Circle||kind==Kind.Polygon?Round2(_d):(float?)null;
             float? width=kind==Kind.Rectangle?Round2(_w):(float?)null,length=kind==Kind.Rectangle?Round2(_l):(float?)null,corner=kind==Kind.Rectangle?Round2(_r):(float?)null;
             int? sides=kind==Kind.Polygon?_sides:(int?)null;float[][] points=kind==Kind.Freehand?RelativePoints():null;
             ModelResponse result=null;string error=null;
+            if(model!=null&&Sculpt.SculptBody.IsClay(model))
+            {
+                // Clay: the shape becomes an exact feature laid over the sculpt (stays crisp, sizes stay editable).
+                AddToClay(model,depth,cutOut);
+                if(session==_session){_busy=false;AfterCommit();}
+                yield break;
+            }
             if(model!=null)
             {
                 float[] point=CadPoint(model.transform,centre),normal=CadDir(model.transform,n),xDir=CadDir(model.transform,x);
@@ -1604,9 +2355,9 @@ namespace ParametricVR.Interaction
                     if(converted==null){Fail(session,null);yield break;}
                     model=converted;if(session==_session&&_target==null){_target=converted;_targetId=converted.InstanceId;}
                 }
-                int revision=model.Revision;string name=model.DisplayName;bool add=depth>0;
-                AppStatus.Set((add?"Extruding ":"Cutting ")+Mm(Mathf.Abs(depth))+(add?" out of ":" into ")+name+"…");
-                yield return ServiceClient.Call<ModelResponse>("POST","/cad/models/"+model.RemoteId+"/operations",new{operation="profile",profile,point_mm=point,normal,x_dir=xDir,extrude_mm=depth,
+                int revision=model.Revision;string name=model.DisplayName;bool add=depth>0&&!cutOut;
+                AppStatus.Set((add?"Extruding ":"Cutting ")+Mm(Mathf.Abs(depth))+(add?" out of ":cutOut?" past the face of ":" into ")+name+"…");
+                yield return ServiceClient.Call<ModelResponse>("POST","/cad/models/"+model.RemoteId+"/operations",new{operation="profile",profile,point_mm=point,normal,x_dir=xDir,extrude_mm=depth,cut=cutOut,through=_through&&(depth<0||cutOut),
                     diameter_mm=diameter,sides,width_mm=width,length_mm=length,corner_mm=corner,points_mm=points},r=>result=r,e=>error=e,180);
                 if(session!=_session){AppStatus.Set("Sketch cancelled · "+name+" unchanged");yield break;}
                 if(result==null){Fail(session,(add?"Extrusion":"Cut")+" refused: "+error+(add?" · the extrusion must start on a face of "+name:" · line the plane up on "+name+" so the cut reaches it"));yield break;}
@@ -1633,6 +2384,21 @@ namespace ParametricVR.Interaction
                 AppStatus.Set("New part "+created.DisplayName+" · "+size+" × "+Mm(height)+" · aim at the next face, or B to finish");
             }
             if(session==_session){_busy=false;AfterCommit();}
+        }
+        /// <summary>The sketched shape as an exact clay feature, in the part's own frame (metres).</summary>
+        void AddToClay(ParametricModel model,float depthMm,bool cutOut)
+        {
+            var body=Sculpt.SculptBody.Of(model);if(body==null)return;var t=model.transform;
+            var p=t.InverseTransformPoint(_root.TransformPoint(Local(_centre,0)));
+            var n=t.InverseTransformDirection(_root.up);n/=Mathf.Max(1e-12f,n.magnitude);
+            var u=Vector3.ProjectOnPlane(t.InverseTransformDirection(_root.right),n);u/=Mathf.Max(1e-12f,u.magnitude);var v=Vector3.Cross(n,u);
+            float perMm=t.InverseTransformVector(_root.TransformVector(new Vector3(0,.001f,0))).magnitude;
+            var feature=new Sculpt.ClayFeature{kind="profile",p=p,n=n,u=u,v=v,extrude=depthMm*perMm,cutOut=cutOut};
+            Vector2 Uv(Vector2 mm){var q=t.InverseTransformPoint(_root.TransformPoint(Local(mm,0)))-p;return new Vector2(Vector3.Dot(q,u),Vector3.Dot(q,v));}
+            if(_shapeKind==Kind.Circle){var c=Uv(_c);feature.circle=new[]{c.x,c.y,_d*.5f*perMm};}
+            else foreach(var o in _outline){var q=Uv(o);feature.outline.Add(q.x);feature.outline.Add(q.y);}
+            body.AddFeature(feature);
+            AppStatus.Set((depthMm>0&&!cutOut?"Added ":"Cut ")+SizeText()+" × "+Mm(Mathf.Abs(depthMm))+(depthMm>0&&!cutOut?" on the clay":" into the clay")+" · exact, and editable from the Sculpt bar");
         }
         IEnumerator CommitSweep(int session)
         {
@@ -1751,7 +2517,14 @@ namespace ParametricVR.Interaction
         /// <summary>After a build the tool stays open for the next layer: aim again (sketch) or draw again (sweep).</summary>
         void AfterCommit()
         {
-            _restore=ParametricModel.Selected;_hasShape=false;_depth=0;_upToLabel=null;_pts.Clear();_grips.Clear();_hover=-1;_cleanupUntil=0;_axisU=0;
+            if(_fromFace)
+            {
+                var part=ParametricModel.Selected;Close(true);if(part!=null&&ParametricModel.Selected!=part)part.Select();
+                if(AppStatus.Current.Contains(" · aim at the next face, or B to finish"))AppStatus.Set(AppStatus.Current.Replace(" · aim at the next face, or B to finish"," · click any face of it (new ones too) for the next feature"));
+                return;
+            }
+            _restore=ParametricModel.Selected;_hasShape=false;_depth=0;_upToLabel=null;_through=false;_pts.Clear();_grips.Clear();_hover=-1;_cleanupUntil=0;_axisU=0;
+            _intent=0;_flip=0;if(_choice!=null)_choice.gameObject.SetActive(false);
             if(_feat==Feat.Loft){_feat=Feat.Extrude;ClearLoft();} // a revolve stays armed for the next profile
             if(_mode==Mode.SweepEdit||_mode==Mode.SweepDraw){_path.Clear();_mode=Mode.SweepDraw;RefreshSweep();}
             else EnterPlane();
@@ -1837,5 +2610,14 @@ namespace ParametricVR.Interaction
             }
             return true;
         }
+    }
+
+    /// <summary>The cyan strip under the sketch bar: drag it to move the bar (like a palette's grip bar).</summary>
+    public class SketchBarHandle : MonoBehaviour,IPointerDraggable
+    {
+        internal SketchTool Tool;Vector3 _normal,_origin;
+        public void OnDragStart(Vector3 point){_normal=RigRefs.Head!=null?RigRefs.Head.forward:Vector3.forward;_origin=point;Tool?.BarDragged(point,transform);}
+        public void OnDrag(Vector3 point,Ray ray){var plane=new Plane(_normal,_origin);Tool?.BarDragged(plane.Raycast(ray,out float t)?ray.GetPoint(t):point,transform);}
+        public void OnDragEnd(){Tool?.BarDropped();}
     }
 }

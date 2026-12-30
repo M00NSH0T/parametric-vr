@@ -27,7 +27,7 @@ namespace ParametricVR.Interaction
         static readonly Dictionary<(string,string),JObject> Results=new Dictionary<(string,string),JObject>();
         static readonly Dictionary<(string,string),TextMesh> Labels=new Dictionary<(string,string),TextMesh>();
 
-        public static bool IsGear(ParametricModel m)=>m!=null&&(m.LibraryKind.StartsWith("gear")||m.LibraryKind=="spur_gear"||m.TemplateId=="spur_gear");
+        public static bool IsGear(ParametricModel m)=>m!=null&&(m.LibraryKind.StartsWith("gear")||(m.LibraryKind.StartsWith("print_")&&m.LibraryKind.EndsWith("_gear"))||m.LibraryKind=="spur_gear"||m.TemplateId=="spur_gear");
         public static void Begin()
         {
             AssemblySystem.PickingMate=false;DirectEditHandles.Enabled=false;FastenTool.Cancel();MeasureTool.Cancel();Picking=true;
@@ -59,6 +59,8 @@ namespace ParametricVR.Interaction
             if(request.result!=UnityWebRequest.Result.Success){AppStatus.Set("Gear check failed: "+BackendClient.ErrorText(request));yield break;}
             done(JObject.Parse(request.downloadHandler.text));
         }
+        /// <summary>Checks a pair and, when it meshes, snaps b to a, couples them and labels the ratio (the Fits palette).</summary>
+        public static IEnumerator MeshPair(ParametricModel driver,ParametricModel driven)=>Mesh(driver,driven);
         static IEnumerator Mesh(ParametricModel a,ParametricModel b)
         {
             JObject result=null;

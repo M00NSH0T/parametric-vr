@@ -83,7 +83,7 @@ namespace ParametricVR.UI
         }
         /// <summary>Open straight at one category's families (the Fasten tool opens Screws & bolts).</summary>
         public void ShowCategory(string section,string category){_section=section;_category=category;Show("families");}
-        static readonly HashSet<string> LocalViews=new HashSet<string>{"history","bom","versions","paint","views","vars"};
+        static readonly HashSet<string> LocalViews=new HashSet<string>{"history","bom","versions","paint","views","vars","projects"};
         void Open(){if(_listing==null&&!LocalViews.Contains(_view)){if(!_loading)BackendClient.Instance?.StartCoroutine(Load());}else Render();}
         IEnumerator Load()
         {
@@ -113,8 +113,16 @@ namespace ParametricVR.UI
             }
             _pageIndex=0;Render();
         }
-        void Go(string view){_view=view;_pageIndex=0;Render();}
-        IEnumerable<JObject> Families(string category)=>_families.Values.Where(f=>(string)f["category"]==category);
+        void Go(string view){_view=view;_pageIndex=0;if(view=="fits")_fits=null;Render();}
+        /// <summary>Inch (US) mode: the library shows only families that come in inch sizes, and only their inch sizes
+        /// (owner, 2026-12-20: "I live in the U.S. ... I'd like to see a wider assortment of non-metric parts"). Remembered.</summary>
+        public static bool InchOnly{get=>PlayerPrefs.GetInt("parts_inch_only",0)==1;set{PlayerPrefs.SetInt("parts_inch_only",value?1:0);PlayerPrefs.Save();}}
+        static bool IsInch(JToken size)=>(bool?)size?["inch"]==true;
+        static bool HasInch(JObject family)=>family["sizes"] is JArray sizes&&sizes.Any(IsInch);
+        IEnumerable<JObject> Families(string category)=>_families.Values.Where(f=>(string)f["category"]==category&&(!InchOnly||HasInch(f)));
+        /// <summary>The sizes the family page lists: only the inch ones in Inch (US) mode.</summary>
+        static JArray Sizes(JObject family)=>!InchOnly?(JArray)family["sizes"]:new JArray(((JArray)family["sizes"]).Where(IsInch));
+        public void SetInchOnly(bool on){InchOnly=on;_pageIndex=0;if(_listing!=null)Render();}
 
         void Render()
         {
@@ -129,9 +137,11 @@ namespace ParametricVR.UI
                 case "families":RenderFamilies();break;
                 case "family":RenderFamily();break;
                 case "ratio":RenderRatio();break;
+                case "fits":RenderFits();break;
                 case "bom":RenderBom();break;
                 case "history":RenderHistory();break;
                 case "versions":RenderVersions();break;
+                case "projects":RenderProjects();break;
                 case "paint":RenderPaint();break;
                 case "views":RenderViews();break;
                 case "vars":RenderVariables();break;
@@ -150,20 +160,73 @@ namespace ParametricVR.UI
 
         void RenderSections()
         {
-            _title.text="Parts";_info.text="Pick a group · every part is exact CAD with real mass";
-            var icons=(JObject)_listing["section_icons"];int i=0;var size=new Vector2(.145f,.15f);
+            int inchSizes=_families.Values.Sum(f=>((JArray)f["sizes"]).Count(IsInch)),inchFamilies=_families.Values.Count(HasInch);
+            _title.text=InchOnly?"Parts · inch (US)":"Parts";
+            _info.text=InchOnly?$"Inch (US) on: {inchFamilies} families, {inchSizes} inch sizes (fractional, #-size, UNC/UNF, DP gears) · tap Inch (US) again for everything"
+                :"Pick a group · Fits project shows parts sized for what you have · Inch (US) shows only inch sizes · every part is exact CAD with real mass";
+            var icons=(JObject)_listing["section_icons"];int i=0;var size=new Vector2(.145f,.118f);const float top=.15f;
+            Tile(i++,4,size,top,"Fits project",()=>Go("fits"),null,"fits",UI3D.CreateTint);
+            var inch=Tile(i++,4,size,top,InchOnly?"Inch (US): on":"Inch (US)",()=>SetInchOnly(!InchOnly),null,"measure",InchOnly?UI3D.CreateTint:UI3D.ViewTint);
+            inch.SetSelected(InchOnly);
             foreach(var section in ((JObject)_listing["sections"]).Properties())
             {
                 string name=section.Name;
-                Tile(i++,4,size,.13f,name,()=>{_section=name;Go("categories");},(string)icons?[name]);
+                if(InchOnly&&!((JArray)section.Value).Any(c=>Families((string)c).Any()))continue;
+                Tile(i++,4,size,top,name,()=>{_section=name;Go("categories");},(string)icons?[name]);
             }
-            Tile(i++,4,size,.13f,"Catalog",()=>HardwareLibraryPanel.Instance?.Show(),null,"chip",UI3D.ViewTint);
-            Tile(i++,4,size,.13f,"Ratios",()=>Go("ratio"),null,"ratio",UI3D.RunTint);
-            Tile(i++,4,size,.13f,"Parts list",()=>Go("bom"),null,"bom",UI3D.ViewTint);
+            Tile(i++,4,size,top,"Catalog",()=>HardwareLibraryPanel.Instance?.Show(),null,"chip",UI3D.ViewTint);
+            Tile(i++,4,size,top,"Ratios",()=>Go("ratio"),null,"ratio",UI3D.RunTint);
+            Tile(i++,4,size,top,"Parts list",()=>Go("bom"),null,"bom",UI3D.ViewTint);
+        }
+        // ---------------------------------------------------------------- fits this project
+        JObject _fits;bool _fitsLoading;string _fitsError;
+        /// <summary>True once the backend's fits answer for this visit has arrived.</summary>
+        public bool FitsReady=>_fits!=null;
+        /// <summary>The pages of the Fits view: the project's own parts, then each group the backend found (gears that mesh,
+        /// parts for each shaft size), at most ten tiles a page.</summary>
+        public List<(string title,string note,List<(string caption,string kind,string glyph,Action add)> tiles)> FitPages()
+        {
+            var pages=new List<(string,string,List<(string,string,string,Action)>)>();
+            // The first page of the project's own parts, then the fitting parts, then the rest of the project's parts.
+            var existing=PartFits.InProject().OrderByDescending(e=>e.count).ToList();var more=new List<(string,string,List<(string,string,string,Action)>)>();
+            for(int start=0;start<existing.Count;start+=10)
+                (start==0?pages:more).Add(("In this project","Tap to add another one beside it",existing.Skip(start).Take(10).Select(e=>(Short(e.name+(e.count>1?" ×"+e.count:""),17),e.kind,e.glyph,(Action)(()=>PartFits.AddAnother(e)))).ToList()));
+            AppendGroups(pages);pages.AddRange(more);
+            return pages;
+        }
+        void AppendGroups(List<(string,string,List<(string,string,string,Action)>)> pages)
+        {
+            if(_fits?["groups"] is JArray groups)
+                foreach(JObject group in groups)
+                {
+                    var items=((JArray)group["items"]).Cast<JObject>().ToList();
+                    string note=(string)group["role"]=="gear"?"Tap to add it meshed with the gear (centre distance, teeth lined up, coupled)":"Tap to add it on the shaft (first free spot, mated)";
+                    for(int start=0;start<items.Count;start+=10)
+                        pages.Add(((string)group["title"],note,items.Skip(start).Take(10).Select(item=>(Short((string)item["label"],17),(string)item["kind"],(string)null,
+                            (Action)(()=>{_info.text=Wrap((string)item["title"]+" · "+(string)item["label"]+" · "+(string)item["reason"],92);BackendClient.Instance?.StartCoroutine(PartFits.Add(group,item));}))).ToList()));
+                }
+        }
+        void RenderFits()
+        {
+            _title.text="Fits this project";
+            if(_fits==null&&!_fitsLoading&&_fitsError==null)
+            {
+                _fitsLoading=true;_info.text="Finding parts that fit your shafts and gears…";
+                BackendClient.Instance?.StartCoroutine(PartFits.Fetch(r=>{_fits=r;_fitsLoading=false;if(_view=="fits")Render();},e=>{_fitsError=e;_fitsLoading=false;if(_view=="fits")Render();}));
+            }
+            var pages=FitPages();
+            if(pages.Count==0){_info.text=_fitsLoading?"Finding parts that fit…":_fitsError!=null?"Could not check fits: "+_fitsError:"Add a shaft, gear or motor first: this page offers parts sized to match them";_fitsError=null;return;}
+            _pageIndex=Mathf.Clamp(_pageIndex,0,pages.Count-1);var page=pages[_pageIndex];
+            UI3D.Label(_page.transform,new Vector3(-W*.5f+.025f,.19f,-.004f),Short(page.title,70),7);
+            int i=0;var size=new Vector2(.118f,.118f);
+            foreach(var (caption,kind,glyph,add) in page.tiles)Tile(i++,5,size,.11f,caption,add,kind,glyph??(kind==null?"duplicate":null),kind==null?UI3D.ViewTint:(Color?)null);
+            Pager(pages.Count);
+            var shafts=_fits?["shafts"] is JArray s&&s.Count>0?" · shafts: "+string.Join(", ",s.Select(x=>(string)x["label"])):"";
+            _info.text=page.note+shafts+(_fitsLoading?" · checking…":"");_fitsError=null;
         }
         void RenderCategories()
         {
-            _title.text=_section;var categories=((JArray)_listing["sections"][_section]).Select(c=>(string)c).ToArray();
+            _title.text=_section+(InchOnly?" · inch":"");var categories=((JArray)_listing["sections"][_section]).Select(c=>(string)c).Where(c=>!InchOnly||Families(c).Any()).ToArray();
             var icons=(JObject)_listing["category_icons"];var size=new Vector2(.118f,.118f);
             const int perPage=10;int pages=Mathf.Max(1,(categories.Length+perPage-1)/perPage);_pageIndex=Mathf.Clamp(_pageIndex,0,pages-1);
             int i=0;
@@ -184,7 +247,7 @@ namespace ParametricVR.UI
                 string kind=(string)family["kind"];
                 Tile(i++,5,size,.135f,Short((string)family["title"],16),()=>{_kind=kind;_size=null;Go("family");},kind);
             }
-            Pager(pages);_info.text=families.Length+" families · pick one to see sizes";
+            Pager(pages);_info.text=families.Length+" families · pick one to see "+(InchOnly?"inch sizes":"sizes");
         }
         void Pager(int pages)
         {
@@ -200,7 +263,7 @@ namespace ParametricVR.UI
             // Big picture on the left, sizes on the right.
             var picture=UI3D.Icon(_page.transform,new Vector3(-.2f,.07f,-.004f),.2f,null,Color.white);
             LibraryIcons.Get(_kind,texture=>{if(picture!=null&&texture!=null){picture.sharedMaterial=UI3D.IconMaterial(texture,Color.white);picture.enabled=true;}});
-            var sizes=(JArray)family["sizes"];const int perPage=12;int pages=Mathf.Max(1,(sizes.Count+perPage-1)/perPage);_pageIndex=Mathf.Clamp(_pageIndex,0,pages-1);
+            var sizes=Sizes(family);const int perPage=12;int pages=Mathf.Max(1,(sizes.Count+perPage-1)/perPage);_pageIndex=Mathf.Clamp(_pageIndex,0,pages-1);
             for(int n=0;n<perPage;n++)
             {
                 int index=_pageIndex*perPage+n;if(index>=sizes.Count)break;var size=(JObject)sizes[index];
@@ -269,7 +332,7 @@ namespace ParametricVR.UI
             return features.Values.OrderBy(f=>f.number).ToList();
         }
         static readonly Dictionary<string,string> FeatureGlyph=new Dictionary<string,string>{{"hole","hole"},{"pocket","hole"},{"boss","create"},{"profile","sketch"},{"sweep","sweep"},
-            {"shell","shell"},{"array","array"},{"combine","union"},{"mirror","mirror"},{"fillet","fillet"},{"chamfer","chamfer"},{"taper","pushpull"},{"thread","thread"}};
+            {"shell","shell"},{"array","array"},{"combine","union"},{"groove","revolve"},{"pull","pushpull"},{"mirror","mirror"},{"fillet","fillet"},{"chamfer","chamfer"},{"taper","pushpull"},{"thread","thread"}};
         static string FeatureTitle(Feature f)
         {
             string name=f.operation=="profile"?"Sketch":char.ToUpper(f.operation[0])+f.operation.Substring(1);
@@ -336,16 +399,71 @@ namespace ParametricVR.UI
         static void Set(ParametricModel model,Feature f,bool on){if(model.Params.Get(f.prefix+"enabled")!=null)model.SetParameter(f.prefix+"enabled",on?1:0);}
 
         // ---------------------------------------------------------------- versions and paint
+        string _pickedVersion;
+        /// <summary>Versions of the open project (owner, 2026-12-14: the version button was unclear). Save now / Save with a
+        /// note keep a dated copy; tap a version to pick it, then Restore it (undoable) or make a new project from it.</summary>
         void RenderVersions()
         {
-            _title.text="Versions";var entries=Versions.List();var size=new Vector2(.112f,.1f);
+            _title.text="Versions of "+Short(Versions.Owner,26);var entries=Versions.List();var size=new Vector2(.112f,.1f);
+            var picked=entries.FirstOrDefault(e=>e.path==_pickedVersion);bool has=picked.path!=null;
             Tile(0,5,size,.16f,"Save now",()=>{Versions.Save();Render();},null,"save",UI3D.RunTint);
-            int slot=1;
+            Tile(1,5,size,.16f,"Save with note…",()=>SpatialKeyboard.Open("Note for this version","",note=>{Versions.Save(note);Render();}),null,"save",UI3D.RunTint);
+            Tile(2,5,size,.16f,has?"Restore it":"Restore (pick one)",()=>{if(has){Versions.Restore(picked.path);_pickedVersion=null;Render();}else AppStatus.Set("Tap a version below first");},null,"history",has?UI3D.RunTint:new Color(.42f,.44f,.48f,1));
+            Tile(3,5,size,.16f,has?"New project from it":"New project (pick one)",()=>{if(has){Versions.NewProjectFrom(picked);_pickedVersion=null;}else AppStatus.Set("Tap a version below first");},null,"create",has?UI3D.CreateTint:new Color(.42f,.44f,.48f,1));
+            int slot=5;
             if(System.IO.File.Exists(Versions.AutosavePath))
-                Tile(slot++,5,size,.16f,"Autosave "+System.IO.File.GetLastWriteTime(Versions.AutosavePath).ToString("HH:mm"),()=>Versions.Restore(Versions.AutosavePath),null,"load",UI3D.ViewTint);
+                Tile(slot++,5,size,.16f,"Autosave "+System.IO.File.GetLastWriteTime(Versions.AutosavePath).ToString("HH:mm"),()=>{_pickedVersion=Versions.AutosavePath;Render();},null,"load",_pickedVersion==Versions.AutosavePath?UI3D.RunTint:UI3D.ViewTint);
             foreach(var entry in entries.Take(15-slot))
-            {var e=entry;Tile(slot++,5,size,.16f,e.time.ToString(e.time.Date==DateTime.Today?"HH:mm":"MMM d HH:mm")+(e.label==""?"":" "+Short(e.label,10)),()=>Versions.Restore(e.path),null,"history",UI3D.ViewTint);}
-            _info.text=entries.Count==0?"No saved versions yet · Save now keeps a dated copy (last "+Versions.Keep+" kept) · autosave every 2 min":"Tap a version to restore it · X undoes a restore · last "+Versions.Keep+" kept";
+            {var e=entry;Tile(slot++,5,size,.16f,e.time.ToString(e.time.Date==DateTime.Today?"HH:mm":"MMM d HH:mm")+(e.label==""?"":"\n"+Short(e.label,14)),()=>{_pickedVersion=e.path;Render();},null,e.path==_pickedVersion?"check":"history",e.path==_pickedVersion?UI3D.RunTint:UI3D.ViewTint);}
+            if(_pickedVersion==Versions.AutosavePath)picked=new Versions.Entry{path=Versions.AutosavePath,time=System.IO.File.GetLastWriteTime(Versions.AutosavePath),label="autosave"};
+            _info.text=entries.Count==0?"No versions of "+Versions.Owner+" yet · Save now keeps a dated copy of the parts and AI chat · the last "+Versions.KeepCount+" are kept on the headset":
+                "Tap a version, then Restore it (X undoes) or make a new project from it · "+Versions.Owner+" keeps its last "+Versions.KeepCount+" versions on the headset";
+        }
+        bool _importMode,_refreshing;
+        /// <summary>The Projects page with Import on: tapping a project adds its parts here (voice "import parts").</summary>
+        public void ShowImport(){_importMode=true;Show("projects");}
+        /// <summary>Projects (owner, 2026-12-14): Save, Save as, New, Import parts (tap a project to add its parts here),
+        /// Where (Headset, This PC, OneDrive, Google Drive, a LAN folder), Add network folder, then the projects kept there.</summary>
+        void RenderProjects()
+        {
+            var current=Projects.Current;bool remote=Projects.Location!=Projects.Headset;
+            _title.text=(_importMode?"Import parts from…":"Projects")+(string.IsNullOrEmpty(current)?"":" · "+Short(current,20));
+            var size=new Vector2(.112f,.1f);
+            Tile(0,5,size,.16f,string.IsNullOrEmpty(current)?"Save…":"Save",()=>{Projects.Save();Render();},null,"save",UI3D.RunTint);
+            Tile(1,5,size,.16f,"Save as…",()=>Projects.SaveAsPrompt(),null,"save",UI3D.RunTint);
+            Tile(2,5,size,.16f,"New",()=>{Projects.New();Render();},null,"create",UI3D.CreateTint);
+            Tile(3,5,size,.16f,_importMode?"Importing · tap to stop":"Import parts…",()=>{_importMode=!_importMode;Render();},null,"load",_importMode?UI3D.RunTint:UI3D.ViewTint);
+            Tile(4,5,size,.16f,"Where: "+Short(Projects.LocationLabel,12),()=>{_refreshing=true;Projects.NextLocation(()=>{_refreshing=false;Render();});},null,"backend",UI3D.ViewTint);
+            if(Projects.Locations.Count==0&&!_refreshing){_refreshing=true;Projects.Refresh(()=>{_refreshing=false;if(_view=="projects")Render();});}
+            List<Projects.Entry> entries;
+            if(remote)
+            {
+                if(Projects.RemoteEntries==null&&!_refreshing){_refreshing=true;Projects.Refresh(()=>{_refreshing=false;if(_view=="projects")Render();});}
+                entries=Projects.RemoteEntries??new List<Projects.Entry>();
+            }
+            else entries=Projects.List();
+            var rowSize=new Vector2(.2f,.09f);int slot=0;
+            Tile(slot++,3,rowSize,.04f,"Add network folder…",()=>{_refreshing=true;Projects.AddFolderPrompt(()=>{_refreshing=false;Render();});},null,"backend",UI3D.ViewTint);
+            const int perPage=7;int pages=Mathf.Max(1,(entries.Count+perPage-1)/perPage);_pageIndex=Mathf.Clamp(_pageIndex,0,pages-1);
+            foreach(var entry in entries.Skip(_pageIndex*perPage).Take(perPage))
+            {
+                var e=entry;string when=e.time.ToString(e.time.Date==DateTime.Today?"HH:mm":"MMM d");
+                string detail=e.legacy?when:when+" · "+e.parts+" parts"+(e.exchanges>0?" · AI":"");
+                bool open=e.name==current&&!e.legacy;
+                var tile=Tile(slot++,3,rowSize,.04f,Short(e.name,20)+"\n"+detail,()=>
+                {
+                    if(_importMode){_importMode=false;Projects.ImportEntry(e,Render);}
+                    else Projects.OpenEntry(e,Render);
+                },null,_importMode?"load":open?"check":"load",open&&!_importMode?UI3D.RunTint:UI3D.ViewTint);
+                tile.gameObject.name="Project "+e.name;
+            }
+            if(pages>1)Tile(8,3,rowSize,.04f,"More "+(_pageIndex+1)+"/"+pages,()=>{_pageIndex=(_pageIndex+1)%pages;Render();},null,"next",UI3D.ViewTint);
+            string where=remote?Projects.LocationLabel+(Projects.RemoteFolder==""?"":" ("+Short(Projects.RemoteFolder,40)+")")+" and the headset":"the headset";
+            _info.text=Projects.RemoteError!=""?Projects.RemoteError:
+                remote&&Projects.RemoteEntries==null?"Loading projects from "+Projects.LocationLabel+"…":
+                _importMode?"Tap a project to add its parts to this one (placed in front of you · X undoes)":
+                entries.Count==0?"No projects on "+Projects.LocationLabel+" yet · Save keeps the project on "+where:
+                "Tap a project to open it (X undoes) · saved on "+where+" · Where: switches location";
         }
         void RenderViews()
         {
@@ -395,13 +513,20 @@ namespace ParametricVR.UI
             _title.text="Parts list";
             var parts=FindObjectsByType<ParametricModel>(FindObjectsSortMode.None);
             var rows=parts.GroupBy(p=>string.IsNullOrEmpty(p.LibraryKind)?p.DisplayName:p.DisplayName+" · "+p.LibraryKind)
-                .Select(g=>(name:g.Key,count:g.Count(),grams:g.Sum(Mass)*1000)).OrderByDescending(r=>r.grams).ToArray();
+                .Select(g=>{bool known=StorePanel.PriceOf(g.First(),out float price,out string currency);return (name:g.Key,count:g.Count(),grams:g.Sum(Mass)*1000,price:known?price:-1f,currency:currency);})
+                .OrderByDescending(r=>r.grams).ToArray();
             var text=new System.Text.StringBuilder();
-            foreach(var row in rows.Take(14))text.Append(row.count).Append(" ×  ").Append(Short(row.name,46)).Append("   ").Append(row.grams.ToString("0.#")).Append(" g\n");
+            foreach(var row in rows.Take(14))text.Append(row.count).Append(" ×  ").Append(Short(row.name,40)).Append("   ").Append(row.grams.ToString("0.#")).Append(" g")
+                .Append(row.price>=0?"   "+StorePanel.Money(row.price*row.count,row.currency):"").Append('\n');
             if(rows.Length>14)text.Append("… and ").Append(rows.Length-14).Append(" more\n");
             UI3D.Label(_page.transform,new Vector3(-W*.5f+.03f,.16f,-.004f),text.Length==0?"No parts yet":text.ToString(),6.5f);
-            _info.text=parts.Length+" parts · "+(parts.Sum(Mass)*1000).ToString("0")+" g total (CAD volume × material density)";
+            var priced=rows.Where(r=>r.price>=0).ToArray();var currencies=priced.Select(r=>r.currency).Distinct().ToArray();
+            string cost=priced.Length==0?"":currencies.Length==1?" · "+StorePanel.Money(priced.Sum(r=>r.price*r.count),currencies[0])+" for "+priced.Length+" priced line"+(priced.Length==1?"":"s"):" · prices in "+currencies.Length+" currencies";
+            _info.text=parts.Length+" parts · "+(parts.Sum(Mass)*1000).ToString("0")+" g total (CAD volume × material density)"+cost;
+            if(Time.realtimeSinceStartup-_bomPricesAt>60){_bomPricesAt=Time.realtimeSinceStartup;StartCoroutine(BomPrices());}
         }
+        float _bomPricesAt=-999;
+        System.Collections.IEnumerator BomPrices(){yield return StorePanel.LoadPrices();if(_content!=null&&_content.activeSelf&&_title.text=="Parts list")Render();}
         static float Mass(ParametricModel part)
         {
             var mesh=part.GeometryMesh();if(mesh==null)return 0;

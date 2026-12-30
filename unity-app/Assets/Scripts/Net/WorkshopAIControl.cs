@@ -57,12 +57,15 @@ namespace ParametricVR.Net
                 yield return new WaitForSeconds(1);
             }
         }
+        static float[] SpaceRotation(Quaternion world){var q=Quaternion.Inverse(WorkspaceState.Models.rotation)*world;return new[]{q.x,q.y,q.z,q.w};}
         public object Snapshot()
         {
             var printer=FabricationStation.Instance;
-            return new {selected_id=ParametricModel.Selected?.InstanceId,focused_dimension=DimensionInput.FocusedModel==ParametricModel.Selected?DimensionInput.FocusedParameter:null,display_unit=DisplayUnits.LengthUnit,view_scale=WorkspaceState.ViewScale,simulation_time_s=Time.time,physics_running=AssemblySystem.IsSimulating,status=AppStatus.Current,
-                models=FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).Select(m=>new{id=m.InstanceId,name=m.DisplayName,template=m.TemplateId,remote_id=m.RemoteId,hardware_id=m.HardwareId,revision=m.Revision,current=m.IsCurrent,locked=m.IsLocked,calibrated=m.ScaleCalibrated,
-                    parameters=m.Params.parameters,position_m=V(m.transform.position),rotation_xyzw=new[]{m.transform.rotation.x,m.transform.rotation.y,m.transform.rotation.z,m.transform.rotation.w},bounds_size_m=V(m.GetWorldBounds().size),angular_velocity_rad_s=AngularVelocity(m),role=m.ComponentRole}).ToArray(),
+            return new {focus_areas=FocusArea.Describe(),selected_id=ParametricModel.Selected?.InstanceId,focused_dimension=DimensionInput.FocusedModel==ParametricModel.Selected?DimensionInput.FocusedParameter:null,display_unit=DisplayUnits.LengthUnit,view_scale=WorkspaceState.ViewScale,
+                view=new{magnification=WorkspaceState.ViewScale,owner_size=WorkspaceState.OwnerSize,shrunk=WorkspaceState.Shrunk,work_spot_m=V(WorkspaceState.Models.InverseTransformPoint(WorkspaceState.WorkSpot())),
+                    note="Positions, rotations and sizes are in the design space at true size; shrinking yourself (view) never changes them"},simulation_time_s=Time.time,physics_running=AssemblySystem.IsSimulating,status=AppStatus.Current,
+                models=FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).Select(m=>new{id=m.InstanceId,name=m.DisplayName,template=m.TemplateId,kind=m.LibraryKind,remote_id=m.RemoteId,hardware_id=m.HardwareId,revision=m.Revision,current=m.IsCurrent,locked=m.IsLocked,calibrated=m.ScaleCalibrated,
+                    parameters=m.Params.parameters,position_m=V(WorkspaceState.Models.InverseTransformPoint(m.transform.position)),rotation_xyzw=SpaceRotation(m.transform.rotation),bounds_size_m=V(m.GetWorldBounds().size/Mathf.Max(WorkspaceState.ViewScale,1e-6f)),angular_velocity_rad_s=AngularVelocity(m),role=m.ComponentRole}).ToArray(),
                 mates=AssemblySystem.Capture().Select(m=>new{m.a,m.b,m.kind,anchor_a_m=V(m.anchorA),anchor_b_m=V(m.anchorB),axis_a=V(m.axisA),axis_b=V(m.axisB),m.drive,m.target,m.effort,m.stroke,position=m.kind=="slider"?(AssemblySystem.IsSimulating?RobotDrives.SliderPosition(m):0):AssemblySystem.IsSimulating?RobotDrives.Position(m):m.angleOffset}).ToArray(),gears=RobotDrives.Capture(),printer=printer==null?null:new{busy=printer.Busy,progress=printer.Progress,pickup_m=V(printer.OutputPosition)},
                 acquisition=AcquisitionPanel.Instance?.State,robotics_review=RoboticsPanel.Instance?.AIReviewState};
         }
@@ -128,7 +131,14 @@ namespace ParametricVR.Net
                     if(AssemblySystem.IsSimulating||model.IsLocked)throw new InvalidOperationException("Pause physics and unlock the part first");
                     var position=Vector(data["position_m"]);var q=data["rotation_xyzw"].ToObject<float[]>();
                     if(position.magnitude>1000||q.Length!=4||q.Any(x=>!float.IsFinite(x))||q.Sum(x=>x*x)<.01f)throw new ArgumentException("Invalid pose");
-                    WorkspaceHistory.Record();model.transform.SetPositionAndRotation(position,new Quaternion(q[0],q[1],q[2],q[3]).normalized);break;
+                    // Design-space metres at true size, so a placement means the same whether or not the owner has shrunk.
+                    WorkspaceHistory.Record();model.transform.SetPositionAndRotation(WorkspaceState.Models.TransformPoint(position),WorkspaceState.Models.rotation*new Quaternion(q[0],q[1],q[2],q[3]).normalized);break;
+                case "view":
+                    float ownerSize=(float?)data["owner_size"]??1;
+                    if(!float.IsFinite(ownerSize)||ownerSize<=0)throw new ArgumentException("owner_size must be positive (1 = full size, 0.1 = a tenth)");
+                    ParametricModel viewFocus=string.IsNullOrEmpty((string)data["focus_model_id"])?ParametricModel.Selected:Model((string)data["focus_model_id"]);
+                    if(Mathf.Abs(ownerSize-1)<.001f)WorkspaceState.FullSize();else if(!WorkspaceState.ShrinkTo(1/ownerSize,viewFocus))throw new InvalidOperationException(AppStatus.Current);
+                    result(new{owner_size=WorkspaceState.OwnerSize,magnification=WorkspaceState.ViewScale,status=AppStatus.Current});break;
                 case "cad_feature":
                     var panel=CadToolsPanel.Instance;if(panel.Busy)throw new InvalidOperationException("A CAD feature is already running");
                     panel.Settings=data["feature"].ToObject<CadOperationRequest>();panel.Settings.internalThread=(bool?)data["feature"]["internal"]??false;
@@ -165,10 +175,26 @@ namespace ParametricVR.Net
                     float effort=(float)data["effort"];if(mode=="pneumatic"&&(effort<=0||effort>.5f))effort=RobotDrives.AutoBore(model);
                     WorkspaceHistory.Record();link.drive=mode;link.target=(float)data["target"];link.effort=effort;
                     result(new{drive=mode,target=link.target,effort=link.effort,piston_force_n=mode=="pneumatic"?link.target*1000*RobotDrives.PneumaticArea(link):(float?)null});break;
+                case "focus_area":
+                {
+                    var areaId=(string)data["area_id"];var area=string.IsNullOrEmpty(areaId)?FocusArea.Current:FocusArea.Find(areaId);
+                    float? radius=data["radius_m"]?.Type==JTokenType.Float||data["radius_m"]?.Type==JTokenType.Integer?(float)data["radius_m"]:(float?)null;
+                    switch((string)data["action"])
+                    {
+                        case "place":area=FocusArea.Place(data["centre_m"]?.Type==JTokenType.Array?Vector(data["centre_m"]):WorkspaceState.Models.InverseTransformPoint(WorkspaceState.WorkSpot()),radius??FocusArea.DefaultRadius);break;
+                        case "move":if(area==null)throw new ArgumentException("No such area");area.Centre=Vector(data["centre_m"]);if(radius.HasValue)area.Radius=Mathf.Clamp(radius.Value,FocusArea.MinRadius,FocusArea.MaxRadius);area.MakeCurrent();break;
+                        case "resize":if(area==null||!radius.HasValue)throw new ArgumentException("Give area_id (or have a current area) and radius_m");area.Radius=Mathf.Clamp(radius.Value,FocusArea.MinRadius,FocusArea.MaxRadius);area.MakeCurrent();break;
+                        case "clear":if(string.IsNullOrEmpty(areaId))FocusArea.Clear();else if(area!=null)area.Remove();else throw new ArgumentException("No such area");area=null;break;
+                        default:throw new ArgumentException("Unknown focus_area action");
+                    }
+                    result(new{status=AppStatus.Current,focus_areas=FocusArea.Describe(),area_id=area?.Id});
+                    break;
+                }
                 case "collision":
                     if(data["shape"]!=null&&data["shape"].Type!=JTokenType.Null)AssemblySystem.SetCollisionShape(model,(string)data["shape"]);
                     if(data["mechanism_contacts"]!=null&&data["mechanism_contacts"].Type!=JTokenType.Null){AssemblySystem.StopSimulation();AssemblySystem.MechanismContacts=(bool)data["mechanism_contacts"];}
-                    result(new{shape=model?.CollisionShape,mechanism_contacts=AssemblySystem.MechanismContacts});break;
+                    if(data["solid"]!=null&&data["solid"].Type!=JTokenType.Null&&(bool)data["solid"]!=GrabContact.Enabled)GrabContact.SetEnabled((bool)data["solid"]);
+                    result(new{shape=model?.CollisionShape,mechanism_contacts=AssemblySystem.MechanismContacts,solid=GrabContact.Enabled,status=AppStatus.Current});break;
                 case "vehicle":
                     string vehicleAction=(string)data["action"];
                     if(vehicleAction=="start"){if(!VehicleControl.Begin())throw new InvalidOperationException(AppStatus.Current);}
@@ -197,7 +223,7 @@ namespace ParametricVR.Net
                     switch((string)data["action"]){case "run":if(!AssemblySystem.IsSimulating)AssemblySystem.StartSimulation();if(!AssemblySystem.IsSimulating)throw new InvalidOperationException(AppStatus.Current);break;case "pause":AssemblySystem.StopSimulation();break;case "reset":AssemblySystem.ResetSimulation();break;case "demo":RoboticsPanel.CreateDemo();break;case "record":RobotDrives.ToggleRecording();break;case "gravity_on":case "gravity_off":AssemblySystem.StopSimulation();AssemblySystem.Gravity=(string)data["action"]=="gravity_on";break;}
                     result(new{running=AssemblySystem.IsSimulating,gravity=AssemblySystem.Gravity,mechanism_contacts=AssemblySystem.MechanismContacts,status=AppStatus.Current});break;
                 case "workspace":
-                    switch((string)data["action"]){case "save":WorkspaceState.Save();break;case "load":WorkspaceState.Load();break;case "undo":WorkspaceHistory.Undo();break;case "redo":WorkspaceHistory.Redo();break;case "view_1_to_1":WorkspaceState.ResetView();break;}break;
+                    switch((string)data["action"]){case "save":Projects.SaveQuietly();break;case "load":Projects.Reopen();break;case "undo":WorkspaceHistory.Undo();break;case "redo":WorkspaceHistory.Redo();break;case "view_1_to_1":WorkspaceState.ResetView();break;}break;
                 case "export":
                     if(!model.IsCurrent)throw new InvalidOperationException("CAD rebuild is pending");
                     if((string)data["format"]=="step"&&!model.IsRemote)throw new InvalidOperationException("Materialize this local/reference model as exact CAD before STEP export");

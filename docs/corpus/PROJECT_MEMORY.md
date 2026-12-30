@@ -50,6 +50,8 @@ The owner clarified these goals on 2026-12-04. They establish intended capabilit
 - **Engineering analysis:** Support finite element analysis of stress and strain and support fluid dynamics in addition to rigid-body assembly physics. Initial solver regimes are recorded in implementation status; broader scope and quantitative validation budgets remain open.
 - **Camera acquisition:** Use the Quest's built-in camera imagery to identify a real object, search online for an existing matching 3D model, and import a suitable model first. If no suitable model exists, generate one from guided capture while the user rotates the object through a full 360-degree view. Track missing views rather than claiming full coverage from a single image.
 
+- **AI design partner (owner, 2026-12-14):** The owner wants to describe a design in the headset and have the AI build and rearrange it, for example laying out a drivetrain and asking it to design a frame around it. They want to talk to Claude directly in the headset on their own Claude plan, for personal use; selling the software would need another arrangement, to be worked out then. Projects are named files, and the AI conversation is saved and reopened with the project (HSET-41).
+
 ## Remaining baseline and technical details to confirm
 
 - Native Quest 3 is the first delivery target, with a passthrough workbench and controller interaction.
@@ -59,7 +61,8 @@ The owner clarified these goals on 2026-12-04. They establish intended capabilit
 - STL supports printing workflows; true solid STEP supports CAD/CAM handoff. Supplier STEP is imported for reference display.
 - Deterministic templates remain usable without an LLM API key. On-device templates also remain usable without the backend.
 - The wing-hinge fixture is an example/testbed within the confirmed general physics goal. Solver architecture and implementation order for general assemblies, FEA, and fluid dynamics remain open.
-- Camera acquisition is a confirmed product goal, with delivery timing open. Measurement, sculpting, slicer integration, and anchored assembly retain their unconfirmed roadmap status; assemblies/mating are no longer merely an optional roadmap item.
+- Camera acquisition is a confirmed product goal, with delivery timing open. Anchored assembly retains its unconfirmed roadmap status; assemblies/mating are no longer merely an optional roadmap item.
+- Owner-confirmed on 2026-12-06 (HSET-20 to HSET-27): ask before turning a pulled-out cut into an extrude; hollow with a wall thickness and chosen open faces on any shape; Shapelab-like clay sculpting blended with exact parametric features (mirror plane, precise holes); undo / redo, save / load and export; coloured 3MF export for Bambu Studio; parts pulled from store pages with links and weekly-updated prices for comparing parts; spec sheet to model with the option to save to the library. Sculpting and slicer export are therefore confirmed goals, no longer roadmap items. Implementation choices are in the requirements and pending owner review.
 
 ## Architecture and important distinctions
 
@@ -139,6 +142,16 @@ After the owner added user environment variables and restarted Codex, a direct c
 
 **Owner's first look at the feedback build, 2026-12-06 (owner feedback).** "looks a lot better." One problem right away: opening another menu (for example gears) while the main menu was pinned to the controller pinned the second menu to the same controller with the first still open, and "they blend together in an unintended way." The assistant's fix (pending owner review): one palette on the left controller at a time; the newest takes the spot, the workbench returns when it closes, and the left stick goes back to the main menu. The startup log also showed a parts-library exception, fixed. Both fixes are in the 16:22 build, installed on the Quest at 16:25; not yet tried by the owner.
 
+**Owner's second look, 2026-12-06 (owner feedback; HSET-13 to HSET-18).** Handles stayed behind after a part was deleted. After a part was turned, its handles stayed on the original (now back) side. Dimensions should stay hidden until asked for. Part-menu round and bevel "doesn't do anything". The owner made a box but "couldn't figure out how to cut anything out of it or round any edges", which are the first steps in making a part. The owner asked that the other menus be tested more before the next build. The owner also asked that the air motor and the other parts be made with the app's own design tools, and that missing tools be built rather than covered by voice. Context menus: select edges to get round and bevel, or select a face (plane) to extrude or cut from it. The owner stressed: "I want to be able to round any edges i want easily", not just the edges of a test part. The assistant's implementation (pending owner review on the headset):
+- Point-and-pick edges and faces with a selection-bar context menu.
+- Exact rounds of picked edges.
+- Dimensions behind **Size**.
+- Handles on the facing sides that leave with a deleted part.
+- A scripted press of every menu button (the menu crawl), with the silent ones made to report what happened.
+- A scripted build of the air-motor parts through the app's own controls.
+
+The owner then asked for the most useful features from the CAD research that were still missing (HSET-19). The assistant chose Pull a face, Round/Bevel a whole face's edges, click a feature to edit or remove it, counterbore/countersink holes, and the Groove tool with full-round ends. In batch testing (not on the headset), the air motor then built through the app's controls with 0 gaps, the suite passed, and a second menu crawl found 0 errors. Results are in [the implementation status](IMPLEMENTATION_STATUS.md).
+
 Use the [feature acceptance criteria](TECHNICAL_REQUIREMENTS.md) as the review checklist. The practical validation sequence is backend checks, desktop Play mode, XR Simulator, then a native Quest 3 build and physical-device test. Simulator results cannot establish real passthrough, microphone permission behavior, or native Android compatibility.
 
 Commands and setup are in the repository README. `backend/e2e_check.py` takes its target from its first argument or `PVR_BACKEND_URL`, defaulting to `http://127.0.0.1:8001` (changed 2026-12-05). MuJoCo tests skip when MuJoCo is unavailable.
@@ -153,7 +166,7 @@ Commands and setup are in the repository README. `backend/e2e_check.py` takes it
 | D04 | General assembly physics, geometry-driven mating, stress/strain FEA, and fluid dynamics confirmed on 2026-12-04; hinge is a testbed. Choose solvers, analysis scope, integration architecture, and implementation phases. |
 | D05 | Direct controller push/pull and free relative-axis alignment confirmed on 2026-12-04. Define gesture-to-geometry mapping and whether two-controller scaling changes inspection magnification or manufacturing dimensions. |
 | D06 | Assemblies/mating confirmed on 2026-12-04; decide implementation order and supporting save/load, undo/redo, and conversational editing scope. |
-| D07 | Camera acquisition with image-based online model search before 360-degree generation confirmed on 2026-12-04. Choose capture/reconstruction and search integrations and timing; prioritize the remaining measurement, sculpting, slicer, and anchor roadmap. |
+| D07 | Camera acquisition with image-based online model search before 360-degree generation confirmed on 2026-12-04. Choose capture/reconstruction and search integrations and timing; prioritize the remaining measurement and anchor roadmap (sculpting and slicer export confirmed 2026-12-06). |
 | D08 | Set release acceptance budgets for dimension accuracy, frame rate, generation latency, and model complexity. Existing values are implementation defaults, not owner-approved targets. |
 | D09 | ShapesXR/Gravity Sketch interaction direction confirmed on 2026-12-04. Choose initial spatial creation/editing tools, direct/ray selection, navigation versus model-edit gestures, controller bindings, and recovery behavior using the reference review. Individual proposed tool details remain open. |
 | D10 | Complete robotic assembly testing confirmed on 2026-12-04: static-STL motor/rotor decoupling, physics-powered gears/wheels/cranks, servos and actuators. Choose component-inference/correction methods, drive parameter sources, transmission/contact fidelity, control interface and scale/accuracy budgets. |

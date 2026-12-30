@@ -21,7 +21,7 @@ namespace ParametricVR.UI
             UI3D.Quad(transform,Vector3.zero,new Vector2(.62f,.40f),UI3D.PanelColor);PanelDragHandle.Create(transform,.20f);
             UI3D.Label(transform,new Vector3(-.29f,.173f,-.003f),title,7);
             _display=UI3D.Label(transform,new Vector3(-.29f,.13f,-.003f),_value,6);
-            string[] rows={"qwertyuiop","asdfghjkl-","zxcvbnm.,+","1234567890",":/_?=%()"};
+            string[] rows={"qwertyuiop","asdfghjkl-","zxcvbnm.,+","1234567890",":/_?=%()\\"};
             for(int r=0;r<rows.Length;r++)for(int c=0;c<rows[r].Length;c++)
             {
                 char letter=rows[r][c];UI3D.Button(transform,new Vector3(-.25f+c*.055f,.075f-r*.045f,-.004f),new Vector2(.049f,.036f),letter.ToString(),()=>{if(_value.Length<256)_value+=letter;Refresh();});

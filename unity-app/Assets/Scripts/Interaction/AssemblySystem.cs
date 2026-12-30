@@ -44,6 +44,8 @@ namespace ParametricVR.Interaction
         public static void AddLink(MateData mate){Mates.RemoveAll(m=>m.a==mate.a);Mates.Add(mate);}
         /// <summary>Add a mate beside the part's others (a screw is fixed to every part it clamps).</summary>
         public static void AddMate(MateData mate){Mates.RemoveAll(m=>m.a==mate.a&&m.b==mate.b);Mates.Add(mate);}
+        /// <summary>Remove one mate (a part slid off the shaft it was mated to).</summary>
+        public static void RemoveMate(MateData mate){Mates.Remove(mate);}
         public static void Restore(MateData[] mates) { Mates.Clear(); if(mates!=null) Mates.AddRange(mates); }
         public static void Invalidate(ParametricModel model)
         {
@@ -51,7 +53,25 @@ namespace ParametricVR.Interaction
             if(Mates.RemoveAll(m=>m.a==model.InstanceId || m.b==model.InstanceId)>0)
                 AppStatus.Set("Geometry changed: affected mates removed; pick the mating faces again");
         }
-        public static void BeginMate() { BeginMate("auto"); }
+        /// <summary>Mate (the tool, the Auto button, voice): with two parts selected, or one part beside another, the fit
+        /// card lists the mates their shapes allow; otherwise surface picking.</summary>
+        public static void BeginMate()
+        {
+            var selected=SpatialSelection.SelectedParts();
+            if(selected.Length==1)
+            {
+                var one=selected[0];var near=one.GetWorldBounds();near.Expand(.1f);
+                var nearest=FindObjectsByType<ParametricModel>(FindObjectsSortMode.None).Where(m=>m!=one&&m.gameObject.activeInHierarchy&&near.Intersects(m.GetWorldBounds()))
+                    .OrderBy(m=>Vector3.Distance(m.GetWorldBounds().ClosestPoint(one.GetWorldBounds().center),one.GetWorldBounds().center)).FirstOrDefault();
+                if(nearest!=null)selected=new[]{one,nearest};
+            }
+            if(selected.Length==2&&!IsSimulating){PickingMate=false;_first=null;ParametricVR.UI.FitCard.Suggest(selected[0],selected[1]);return;}
+            BeginMatePick("auto");
+        }
+        /// <summary>Surface-pick mating: the moving part's surface, then the target's.</summary>
+        public static void BeginMatePick(string kind)=>BeginMate(kind);
+        /// <summary>The last release snap (the fit card reads it).</summary>
+        public static (ParametricModel moving,ParametricModel target,int frame) LastSnap;
         public static void BeginMate(string kind) { StopSimulation();DirectEditHandles.Enabled=false;_requestedKind=kind; PickingMate=true; _first=null; AppStatus.Set("Mate: select the moving part's surface, then the target surface"); }
         /// <summary>Every cylindrical surface the part's parameters describe, in the part's own frame:
         /// centre, axis, radius (part metres) and whether it is a hole (bore) or a pin (shaft).</summary>
@@ -70,6 +90,8 @@ namespace ParametricVR.Interaction
             if(inner!=null)Consider(bc,Vector3.up,D(inner)*.5f,true);
             var outer=p.Get("diameter")??p.Get("thread_diameter")??p.Get("base_diameter");
             if(outer!=null)Consider(bc,Vector3.up,D(outer)*.5f,false);
+            // Hex shafts drive hex bores of their across-flats size.
+            if(outer==null&&model.LibraryKind=="hex_shaft"&&p.Get("across_flats") is ParameterDef flats)Consider(bc,Vector3.up,D(flats)*.5f,false);
             // Output shaft standing on top (library brushless motor).
             var shaft=p.Get("shaft_diameter");var shaftLength=p.Get("shaft_length");
             // Library parts put the output shaft on the CAD origin (off-centre on servos and gearmotors).
@@ -202,7 +224,7 @@ namespace ParametricVR.Interaction
             foreach(var member in group)if(member!=null&&member!=released&&!member.IsLocked)
                 member.transform.SetPositionAndRotation(released.transform.position+turn*(member.transform.position-oldPosition),turn*member.transform.rotation);
             Physics.SyncTransforms();
-            var mate=Mates.Last();
+            var mate=Mates.Last();LastSnap=(released,target,Time.frameCount);
             Haptics.Pulse(.7f,.06f,left);
             AppStatus.Set("Snapped into place · "+mate.kind+" mate"+(mate.kind=="slider"?$" · travel {mate.stroke*1000:0.#} mm":"")+" · X undoes");
             return true;
@@ -296,8 +318,11 @@ namespace ParametricVR.Interaction
         }
         public static void RemoveSelectedMates()
         {
-            var model=ParametricModel.Selected; if(model==null)return;
+            var model=ParametricModel.Selected; if(model==null){AppStatus.Set("Select a part to release its mates");return;}
+            int count=Mates.Count(m=>m.a==model.InstanceId||m.b==model.InstanceId);
+            if(count==0){AppStatus.Set(model.DisplayName+" has no mates to release");return;}
             StopSimulation(); WorkspaceHistory.Record(); Invalidate(model);
+            AppStatus.Set("Released "+count+(count==1?" mate":" mates")+" of "+model.DisplayName);
         }
         public static void StopSimulation()
         {
@@ -321,7 +346,9 @@ namespace ParametricVR.Interaction
         {
             if(_simulationStart==null){AppStatus.Set("Run a simulation before resetting");return;}
             var start=_simulationStart;StopSimulation();WorkspaceHistory.Record();bool previous=WorkspaceHistory.Restoring;WorkspaceHistory.Restoring=true;
-            try{WorkspaceState.Restore(start);AppStatus.Set("Robot returned to its simulation start pose");}finally{WorkspaceHistory.Restoring=previous;}
+            try{WorkspaceState.Restore(start);AppStatus.Set("Robot returned to its simulation start pose");}
+            catch(System.IO.InvalidDataException e){_simulationStart=null;AppStatus.Set("Cannot reset: the start pose no longer matches the parts ("+e.Message.Split(';')[0]+"). Run physics again to record a new start.");}
+            finally{WorkspaceHistory.Restoring=previous;}
         }
         /// <summary>When false (default), parts in one mate-connected mechanism do not collide
         /// with each other: a connecting rod may pass the block, a wheel its chassis. Turn on for
@@ -373,7 +400,7 @@ namespace ParametricVR.Interaction
         {
             if(IsSimulating){StopSimulation();AppStatus.Set("Physics paused");return;}
             if(ExplodeView.Exploded)ExplodeView.Collapse(true);
-            if(Mathf.Abs(WorkspaceState.ViewScale-1)>.001f){AppStatus.Set("Return to 1:1 before starting physics");return;}
+            if(Mathf.Abs(WorkspaceState.ViewScale-1)>.001f){AppStatus.Set("Physics runs at full size: tap Full size (wrist menu or Analyze), then start it again");return;}
             // Gravity acts in room space; a tilted design space would make parts fall
             // sideways across the workbench grid. Turning the space about vertical is fine.
             if(Gravity&&Vector3.Angle(WorkspaceState.Models.up,Vector3.up)>1f){AppStatus.Set("Level the workspace (View 1:1) before physics with gravity");return;}

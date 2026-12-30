@@ -17,7 +17,8 @@ namespace ParametricVR.UI
         readonly List<GameObject> _rows = new List<GameObject>();
         GameObject _content;bool _contextVisible=true;
         public static bool AdvancedVisible;
-        public static void ToggleAdvanced(){AdvancedVisible=!AdvancedVisible;foreach(var panel in Object.FindObjectsByType<ParameterPanel>(FindObjectsInactive.Include,FindObjectsSortMode.None))panel.ApplyVisibility();}
+        public static void ToggleAdvanced(){AdvancedVisible=!AdvancedVisible;foreach(var panel in Object.FindObjectsByType<ParameterPanel>(FindObjectsInactive.Include,FindObjectsSortMode.None))panel.ApplyVisibility();
+            AppStatus.Set(AdvancedVisible?"All feature values shown on the values panel beside the selected part":"Feature values panel hidden");}
         public void SetContextVisible(bool visible){_contextVisible=visible;ApplyVisibility();}
         void ApplyVisibility(){if(_content!=null)_content.SetActive(AdvancedVisible&&_contextVisible);}
         GameObject _bg;

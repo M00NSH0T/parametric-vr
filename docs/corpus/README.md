@@ -8,6 +8,8 @@ Project knowledge captured on 2026-12-04 from the available **Test VR App Setup*
 | [Technical requirements](TECHNICAL_REQUIREMENTS.md) | Feature-by-feature requirements, contracts, constraints, and acceptance criteria |
 | [ShapesXR and Gravity Sketch references](INTERACTION_REFERENCES.md) | Official-source interaction review, proposed project mappings, and an integrated acceptance scenario |
 | [Implementation and validation](IMPLEMENTATION_STATUS.md) | Integrated feature coverage, fidelity limits, tests, external checks and added API contracts |
+| [Requests from the headset](HEADSET_REQUESTS.md) | Improvements the owner asked for in the headset, recorded by Ask AI; open items are owner requests |
+| [CAD gap review, 2026-12-14](CAD_GAP_REVIEW.md) | Common features of the main CAD tools against what ParametricVR does, with file evidence and a ranked list of what to build next |
 | [Workbench guide](WORKBENCH_GUIDE.md) | Start/connect, controller workflow, robotics, analysis, camera acquisition and provider setup |
 | [XR session report, 2026-12-05](XR_SESSION_2026-12-05.md) | Live simulator setup, controller evidence, fixes and remaining failures |
 | [Code review fixes, 2026-12-05](REVIEW_FIXES_2026-12-05.md) | Whole-codebase review: backend/Unity fixes, live simulator checks, editor crashes and unverified items |

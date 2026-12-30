@@ -62,7 +62,7 @@ namespace ParametricVR.Interaction
                 else if(!_explodeEnded){_explodeEnded=true;ExplodeView.EndGesture();}
                 if(!leftGrip&&!rightGrip)_explodeGesture=false;
             }
-            if(leftGrip&&_left==null&&_right==null&&!_explodeGesture&&!DirectDimensionHandle.Dragging&&!ParametricVR.UI.FabricationStation.Held&&!SectionView.Held&&!AssemblySystem.IsSimulating)
+            if(leftGrip&&_left==null&&_right==null&&!_explodeGesture&&!DirectDimensionHandle.Dragging&&!ParametricVR.UI.FabricationStation.Held&&!SectionView.Held&&!FocusArea.Held&&!AssemblySystem.IsSimulating)
             {
                 var root=WorkspaceState.Models;
                 if(!_navigating){_leftLast=RigRefs.LeftHand.position;_worldRotation=RigRefs.LeftHand.rotation;_worldDistance=0;_navigating=true;}
@@ -75,8 +75,13 @@ namespace ParametricVR.Interaction
                     var axis=Vector3.ProjectOnPlane(RigRefs.RightHand.position-RigRefs.LeftHand.position,Vector3.up);
                     if(_worldDistance>.02f)
                     {
+                        WorkspaceState.NoteLeavingFullSize();
                         float factor=Mathf.Clamp(distance/_worldDistance,.9f,1.1f);
-                        float scale=Mathf.Clamp(root.localScale.x*factor,.05f,20f);factor=scale/root.localScale.x;
+                        float scale=Mathf.Clamp(root.localScale.x*factor,WorkspaceState.MinMagnification,WorkspaceState.MaxMagnification);
+                        // Within 3 % of full size the view sits at exactly 1:1, so physics (which runs only at 1:1) is never
+                        // blocked by a stray 1.01x.
+                        if(Mathf.Abs(scale-1)<.03f)scale=1;
+                        factor=scale/root.localScale.x;
                         root.position=mid+(root.position-_worldMid)*factor;root.localScale=Vector3.one*scale;
                         var turn=Yaw(_worldAxis,axis);root.position=mid+turn*(root.position-mid);root.rotation=turn*root.rotation;
                     }
@@ -105,10 +110,10 @@ namespace ParametricVR.Interaction
         void Hand(OVRInput.Controller controller,Transform hand,ref Transform grabbed,ref Vector3 offset,ref Quaternion rotation)
         {
             // A dimension grip or the printer's handle within reach takes the grip before the part does.
-            if(OVRInput.GetUp(OVRInput.Button.PrimaryHandTrigger,controller)){DirectDimensionHandle.Release(controller);ParametricVR.UI.FabricationStation.Release(controller);SectionView.Release(controller);Gizmo.Release(controller);}
+            if(OVRInput.GetUp(OVRInput.Button.PrimaryHandTrigger,controller)){DirectDimensionHandle.Release(controller);ParametricVR.UI.FabricationStation.Release(controller);SectionView.Release(controller);Gizmo.Release(controller);FocusArea.Release(controller);}
             if(OVRInput.GetDown(OVRInput.Button.PrimaryHandTrigger,controller)&&grabbed==null&&
-               (!AssemblySystem.IsSimulating&&DirectDimensionHandle.TryGrab(controller,hand)||ParametricVR.UI.FabricationStation.TryGrab(controller,hand)||SectionView.TryGrab(controller,hand)||!AssemblySystem.IsSimulating&&Gizmo.TryGrab(controller,hand)))return;
-            if(OVRInput.GetDown(OVRInput.Button.PrimaryHandTrigger,controller)&&!DirectDimensionHandle.Dragging&&!ParametricVR.UI.FabricationStation.Held&&!SectionView.Held&&!Gizmo.Held)
+               (!AssemblySystem.IsSimulating&&DirectDimensionHandle.TryGrab(controller,hand)||ParametricVR.UI.FabricationStation.TryGrab(controller,hand)||SectionView.TryGrab(controller,hand)||!AssemblySystem.IsSimulating&&Gizmo.TryGrab(controller,hand)||FocusArea.TryGrab(controller,hand)))return;
+            if(OVRInput.GetDown(OVRInput.Button.PrimaryHandTrigger,controller)&&!DirectDimensionHandle.Dragging&&!ParametricVR.UI.FabricationStation.Held&&!SectionView.Held&&!Gizmo.Held&&!FocusArea.Held)
             {
                 var model=Find(hand);
                 // The offhand begins navigation only in empty nearby space.
@@ -164,7 +169,7 @@ namespace ParametricVR.Interaction
                     if(kept!=null){if(left){_rightOffset=otherHand.InverseTransformPoint(kept.position);_rightRotation=Quaternion.Inverse(otherHand.rotation)*kept.rotation;}
                     else{_leftOffset=otherHand.InverseTransformPoint(kept.position);_leftRotation=Quaternion.Inverse(otherHand.rotation)*kept.rotation;}}
                 }
-                if(!AssemblySystem.IsSimulating&&!shared){var released=grabbed.GetComponent<ParametricModel>();FastenTool.TryAutoFasten(released);if(!AssemblySystem.TrySnap(released,left))Clearance.TryFlush(released,left);}
+                if(!AssemblySystem.IsSimulating&&!shared){var released=grabbed.GetComponent<ParametricModel>();FastenTool.TryAutoFasten(released);if(!AssemblySystem.TrySnap(released,left))Clearance.TryFlush(released,left);ParametricVR.UI.FitCard.AfterRelease(released);}
                 grabbed=null;HideInfer();if(!left)_lockAxis=-1;
                 var still=left?_right:_left;var stillGroup=left?_rightGroup:_leftGroup;
                 Clearance.Track(still!=null?stillGroup.Where(g=>g.part!=null).Select(g=>g.part.GetComponent<ParametricModel>()).Where(m=>m!=null).ToList():null);
@@ -235,7 +240,7 @@ namespace ParametricVR.Interaction
             if(Input.GetKeyDown(KeyCode.G)&&Physics.Raycast(ray,out var hit,10))
             {var model=hit.collider.GetComponentInParent<ParametricModel>();if(model!=null&&!model.IsLocked){WorkspaceHistory.Record();_desktop=model.transform;_depth=hit.distance;GrabContact.Begin(2,new[]{_desktop});}}
             if(_desktop!=null&&Input.GetKey(KeyCode.G)){_desktop.position=ray.GetPoint(_depth);GrabContact.Resolve(2);}
-            else if(_desktop!=null){GrabContact.End(2);var released=_desktop.GetComponent<ParametricModel>();FastenTool.TryAutoFasten(released);if(!AssemblySystem.TrySnap(released))Clearance.TryFlush(released);_desktop=null;}
+            else if(_desktop!=null){GrabContact.End(2);var released=_desktop.GetComponent<ParametricModel>();FastenTool.TryAutoFasten(released);if(!AssemblySystem.TrySnap(released))Clearance.TryFlush(released);ParametricVR.UI.FitCard.AfterRelease(released);_desktop=null;}
             if(Input.GetKeyDown(KeyCode.R))WorkspaceHistory.Record();
             if(Input.GetKey(KeyCode.R)&&ParametricModel.Selected!=null&&!ParametricModel.Selected.IsLocked)
                 ParametricModel.Selected.transform.Rotate(Vector3.up,-Input.GetAxis("Mouse X")*4f,Space.World);

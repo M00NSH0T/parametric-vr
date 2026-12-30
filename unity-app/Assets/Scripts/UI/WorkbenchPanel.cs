@@ -52,6 +52,14 @@ namespace ParametricVR.UI
             _exitArmedUntil=Time.unscaledTime+4f;_exit.Caption="Confirm";_exit.SetSelected(true);
             AppStatus.Set("Press Confirm exit to close the app. Unsaved changes are lost: Files → Save workspace keeps them.");
         }
+        /// <summary>Part page Round: rounds the edges picked on the part, or says how to pick them. It used to open the CAD palette,
+        /// which rounded every vertical edge by 1 mm; on the Quest the owner found rounding "doesn't do anything" (2026-12-06).</summary>
+        static void RoundFromMenu()
+        {
+            if(FeaturePick.HasEdges){SelectionBar.FinishEdges("fillet");return;}
+            AppStatus.Set(ParametricModel.Selected==null?"Select a part, then click the edges to round (they light up as you point) and press Round on the bar"
+                :"Click the edges to round on the part (they light up as you point), then press Round on the bar above it");
+        }
         public void ShowPage(string category)
         {
             PanelDock.CloseAll();
@@ -69,19 +77,41 @@ namespace ParametricVR.UI
                 case "Create":
                     Item("create","Box",()=>ParametricModel.CreateLocal("box",WorkspaceState.SpawnPoint()),create);
                     Item("circle","Cylinder",()=>ParametricModel.CreateLocal("cylinder",WorkspaceState.SpawnPoint()),create);
-                    Item("shell","Tube",()=>ParametricModel.CreateLocal("tube",WorkspaceState.SpawnPoint()),create);
-                    Item("gear","Gear",()=>ParametricModel.CreateLocal("spur_gear",WorkspaceState.SpawnPoint()),create);
+                    Item("shapes","Shapes",()=>ShowPage("Shapes"),create);
                     Item("sketch","Sketch",()=>ControllerToolbelt.Instance?.Activate(WorkshopTool.Sketch),create);
                     Item("sweep","Sweep",()=>ControllerToolbelt.Instance?.Activate(WorkshopTool.Sweep),create);
                     Item("array","Path copy",PathCopy.Begin,create);
                     Item("pushpull","Push/pull",()=>ControllerToolbelt.Instance?.Activate(WorkshopTool.PushPull),edit);
-                    Item("search","Describe",()=>MainMenuPanel.Instance?.OnPromptButton(),create);
+                    Item("assistant","Ask AI",()=>AssistantPanel.Instance?.Show(),create);Item("camera","Scan",()=>ScanPanel.Instance?.Show(),create);
+                    Item("sculpt","Clay",()=>Sculpt.SculptTool.NewClay(WorkspaceState.SpawnPoint()),create);
+                    Item("sculpt","Sculpt",()=>Sculpt.SculptTool.Begin(ParametricModel.Selected),edit);
                     Item("thread","Thread",()=>CadToolsPanel.Instance?.Show("Curves"),create);
                     Item("variable","Variables",()=>PartsLibraryPanel.Instance?.Show("vars"),create);
                     Item("undo","Undo",WorkspaceHistory.Undo,view);Item("redo","Redo",WorkspaceHistory.Redo,view);break;
+                case "Snap":
+                    // Owner, 2026-12-14: pick how dimension grips snap. Auto follows the part's size and the measurement
+                    // system; a fixed step or off is kept per system (inches and metric each remember their own).
+                    bool imperial=DisplayUnits.Imperial;string unitName=DisplayUnits.LengthUnit;
+                    Item("snap","Auto (by size)",()=>{DimensionSnap.Set(DimensionSnap.Auto);ShowPage("Snap");},DimensionSnap.IsAuto?run:view);
+                    Item("cancel","Off (free)",()=>{DimensionSnap.Set(DimensionSnap.Off);ShowPage("Snap");},DimensionSnap.IsOff?run:view);
+                    foreach(var choice in imperial?DimensionSnap.InchChoices:DimensionSnap.MetricChoices)
+                    {
+                        double step=choice;bool on=!DimensionSnap.IsAuto&&!DimensionSnap.IsOff&&System.Math.Abs(double.Parse(DimensionSnap.Mode,System.Globalization.CultureInfo.InvariantCulture)-step)<1e-9;
+                        Item("snap",DimensionSnap.Text(step,imperial?"in":"mm"),()=>{DimensionSnap.Set(step);ShowPage("Snap");},on?run:view);
+                    }
+                    Item("back","Back",()=>ShowPage("Analyze"),view);
+                    Feedback("Dimension grips "+DimensionSnap.Describe()+" in "+(imperial?"inches":"metric ("+unitName+")")+". Auto: about 3 mm of hand travel per step at the part's size now, so shrink yourself for finer steps; ruler ticks show the steps while you drag. Stick click while dragging: free drag. Stick up/down: fine steps.");
+                    break;
+                case "Shapes":
+                    // HSET-37: every starting shape; each is an exact CAD solid (hollow, cut, round and sculpt all work on it).
+                    void Shape(string glyph,string label,string template)=>Item(glyph,label,()=>ParametricModel.CreateLocal(template,WorkspaceState.SpawnPoint()),create);
+                    Shape("create","Box","box");Shape("circle","Cylinder","cylinder");Shape("sphere","Sphere","sphere");Shape("cone","Cone","cone");
+                    Shape("pyramid","Pyramid","pyramid");Shape("wedge","Wedge","wedge");Shape("torus","Torus","torus");Shape("shell","Tube","tube");
+                    Shape("hexagon","Hex prism","hex_prism");Shape("gear","Gear","spur_gear");
+                    Item("back","Back",()=>ShowPage("Create"),view);break;
                 case "Part":
                     Item("duplicate","Copy",()=>RunDetached(Duplicate()),edit);Item("delete","Delete",MainMenuPanel.DeleteSelected,danger);
-                    Item("hole","Holes",()=>CadToolsPanel.Instance?.Show("Holes"),edit);Item("fillet","Fillet",()=>CadToolsPanel.Instance?.Show("Finish"),edit);
+                    Item("hole","Holes",()=>CadToolsPanel.Instance?.Show("Holes"),edit);Item("fillet","Round",RoundFromMenu,edit);
                     Item("mirror","Mirror",()=>CadToolsPanel.Instance?.Show("Symmetry"),edit);
                     Item("parameters","Values",ParameterPanel.ToggleAdvanced,edit);Item("group","Group",SpatialSelection.Group,edit);
                     Item("select","Gizmo",Gizmo.Toggle,edit);Item("select","Multi",()=>{SpatialSelection.Multi=!SpatialSelection.Multi;AppStatus.Set(SpatialSelection.Multi?"Multi-select enabled":"Single selection");},view);
@@ -96,12 +126,13 @@ namespace ParametricVR.UI
                     Item("run","Run",AssemblySystem.StartSimulation,run);
                     Item("drive","Drive",()=>{if(VehicleControl.Active){VehicleControl.End();return;}if(!AssemblySystem.IsSimulating)AssemblySystem.StartSimulation();VehicleControl.Begin();},run);
                     Item("cancel","Release",AssemblySystem.RemoveSelectedMates,danger);Item("physics","Physics",()=>RoboticsPanel.Instance?.Show("Simulate"),view);
-                    Item("interference",GrabContact.Enabled?"Solid":"Ghost",()=>{GrabContact.Enabled=!GrabContact.Enabled;AppStatus.Set(GrabContact.Enabled?"Held parts stop at other parts":"Held parts pass through others");ShowPage("Assemble");},view);
+                    Item("interference",GrabContact.Enabled?"Collide on":"Collide off",()=>{GrabContact.Toggle();ShowPage("Assemble");},view);
                     Item("snap",AssemblySystem.SnapOnRelease?"Snap on":"Snap off",()=>{AssemblySystem.SnapOnRelease=!AssemblySystem.SnapOnRelease;AppStatus.Set(AssemblySystem.SnapOnRelease?"Snap on: pins seat in bores and near faces close flush when let go":"Snap off: parts stay where they are let go");ShowPage("Assemble");},view);break;
                 case "Analyze":
                     Item("analyze","Stress",()=>EngineeringPanel.Instance?.Toggle(),run);Item("camera","Camera",()=>AcquisitionPanel.Instance?.Toggle(),view);
                     Item("check","Exact",()=>RunDetached(Materialize()),edit);Item("section",SectionView.Active?"Uncut":"Section",()=>{SectionView.Toggle();ShowPage("Analyze");},view);
-                    Item("view","1 : 1",WorkspaceState.ResetView,view);Item("bom","Parts list",()=>PartsLibraryPanel.Instance?.Show("bom"),view);
+                    Item("shrinkme","Shrink me",()=>WorkspaceState.ShrinkStep(1),view);Item("view","Full size",WorkspaceState.FullSize,view);Item("bom","Parts list",()=>PartsLibraryPanel.Instance?.Show("bom"),view);
+                    Item("snap","Snap · "+DimensionSnap.Short(),()=>ShowPage("Snap"),view);
                     Item("ratio","Ratios",()=>PartsLibraryPanel.Instance?.Show("ratio"),view);Item("measure","Measure",()=>{MeasureTool.Toggle();PanelDock.CloseAll();},view);
                     Item("interference","Clash",ClashCheck.Run,view);Item("explode",ExplodeView.Exploded?"Collapse":"Explode",()=>{ExplodeView.Toggle();ShowPage("Analyze");},view);break;
                 case "Library":
@@ -111,13 +142,16 @@ namespace ParametricVR.UI
                     Item("chip","Catalog",()=>HardwareLibraryPanel.Instance?.Show(),view);
                     Item("drive","Motors",()=>HardwareLibraryPanel.Instance?.Show("Motors"),view);Item("chip","Boards",()=>HardwareLibraryPanel.Instance?.Show("Controllers"),view);
                     Item("camera","Cameras",()=>HardwareLibraryPanel.Instance?.Show("Cameras"),view);Item("view","Sensors",()=>HardwareLibraryPanel.Instance?.Show("Sensors"),view);
-                    Item("import","Import",()=>ParametricVR.IO.ImportManager.ShowImportList(transform),view);Item("pin","Mount",()=>HardwareLibraryPanel.Instance?.MountSelected(),edit);break;
+                    Item("import","Import",()=>ParametricVR.IO.ImportManager.ShowImportList(transform),view);Item("pin","Mount",()=>HardwareLibraryPanel.Instance?.MountSelected(),edit);
+                    Item("store","Store",()=>StorePanel.Instance?.Show(),create);Item("price","My parts",()=>StorePanel.Instance?.Show("saved"),view);Item("drawing","From PC",()=>StorePanel.Instance?.Show("inbox"),view);break;
                 case "Files":
-                    Item("save","Save",WorkspaceState.Save,run);Item("load","Load",WorkspaceState.Load,view);
-                    Item("export","STL",ParametricVR.IO.ExportManager.ExportSelectedStl,view);Item("export","STEP",ParametricVR.IO.ExportManager.ExportSelectedStep,view);Item("drawing","Drawing",ParametricVR.IO.ExportManager.ExportSelectedDrawing,view);
-                    Item("backend","Server",()=>MainMenuPanel.Instance?.ConfigureServer(),view);Item("check","Check",()=>MainMenuPanel.Instance?.PingServer(),view);
-                    Item("recenter","Recenter",()=>FindFirstObjectByType<WorkspaceLayout>()?.Recenter(),view);Item("pin","Pin",()=>_anchor.Toggle(),view);
-                    Item("backend","Rebuild",()=>ParametricModel.Selected?.RequestRegeneration(),view);Item("view","Views",()=>PartsLibraryPanel.Instance?.Show("views"),view);Item("save","Version",()=>Versions.Save(),run);Item("load","Versions",()=>PartsLibraryPanel.Instance?.Show("versions"),view);Item("help","Hints",ControllerHints.Toggle,view);Item("help","Controls",()=>AppStatus.Set("Right stick: hold, flick, release for quick tools. Left stick click: palette. Trigger: select/edit. Grip: move/turn (parts stop at other parts). X/Y: undo/redo. Hold A: speak. Stand a screw on a face and let go to fasten it."),view);break;
+                    // Owner, 2026-12-14: New, Save as and Import were hard to find, the Version button unclear, and exports
+                    // should be named. Row 1 projects, row 2 exports (each asks for a file name), row 3 setup.
+                    Item("save","Save",Projects.Save,run);Item("save","Save as…",Projects.SaveAsPrompt,run);Item("create","New",Projects.New,create);
+                    Item("load","Projects",()=>PartsLibraryPanel.Instance?.Show("projects"),view);Item("history","Versions",()=>PartsLibraryPanel.Instance?.Show("versions"),view);
+                    Item("export","STL",ParametricVR.IO.ExportManager.ExportSelectedStl,view);Item("export","STEP",ParametricVR.IO.ExportManager.ExportSelectedStep,view);
+                    Item("drawing","Drawing",ParametricVR.IO.ExportManager.ExportSelectedDrawing,view);Item("print","3MF",ParametricVR.IO.ExportManager.ExportSelected3mf,run);Item("view","Views",()=>PartsLibraryPanel.Instance?.Show("views"),view);
+                    Item("backend","Server",()=>MainMenuPanel.Instance?.ConfigureServer(),view);Item("backend","Rebuild",()=>{var m=ParametricModel.Selected;if(m==null){AppStatus.Set("Select a part to rebuild");return;}m.RequestRegeneration();AppStatus.Set(m.IsRemote?"Rebuilding "+m.DisplayName+" on the server…":"Rebuilt "+m.DisplayName);},view);Item("recenter","Recenter",()=>FindFirstObjectByType<WorkspaceLayout>()?.Recenter(),view);Item("pin","Pin",()=>_anchor.Toggle(),view);Item("help","Hints",()=>{ControllerHints.Toggle();if(ControllerHints.Visible)AppStatus.Set("Right stick: hold, flick, release for quick tools. Left stick click: palette. Trigger: select/edit. Grip: move/turn (parts stop at other parts). X/Y: undo/redo. Mic by your left hand (or hold A): ask the AI anything. Stand a screw on a face and let go to fasten it.");},view);break;
             }
             Feedback("Right stick: quick tools · left stick click: show/hide palette");
         }
@@ -143,7 +177,7 @@ namespace ParametricVR.UI
             string name=m==null?null:m.DisplayName;
             if(m==_shownModel&&ReferenceEquals(name,_shownName)&&scale==_shownScale&&flags==_shownFlags)return;
             _shownModel=m;_shownName=name;_shownScale=scale;_shownFlags=flags;
-            _state.text=$"View {WorkspaceState.ViewScale:0.##}x | "+(m==null?"Select a part":m.DisplayName+(m.IsCurrent?"":" — CAD rebuild pending")+(m.IsLocked?" [anchored]":""))+
+            _state.text=(WorkspaceState.Shrunk?(WorkspaceState.ViewScale>1?"You "+WorkspaceState.SizeLabel(WorkspaceState.ViewScale)+" size":"Overview "+WorkspaceState.SizeLabel(WorkspaceState.ViewScale))+" (view only)":"Full size")+" | "+(m==null?"Select a part":m.DisplayName+(m.IsCurrent?"":" — CAD rebuild pending")+(m.IsLocked?" [anchored]":""))+
                 (AssemblySystem.IsSimulating?" | contact preview running":"");
         }
         /// <summary>
@@ -180,7 +214,7 @@ namespace ParametricVR.UI
         static IEnumerator Duplicate()
         {
             var model=ParametricModel.Selected;if(model==null)yield break;
-            var pose=CopyPose(model);string sourceId=model.InstanceId;
+            var pose=CopyPose(model);string sourceId=model.InstanceId;string clayJson=Sculpt.SculptBody.Save(model);
             if(!model.IsCurrent){AppStatus.Set("Wait for CAD regeneration");yield break;}
             if(model.IsRemote)
             {
@@ -194,6 +228,7 @@ namespace ParametricVR.UI
                 yield return BackendClient.Instance.SpawnRemoteModel(JsonUtility.FromJson<ModelResponse>(request.downloadHandler.text),created=>copy=created);
                 // Place the copy beside its source (same orientation), like the local duplicate.
                 if(copy!=null&&source!=null){copy.transform.SetPositionAndRotation(pose.position,pose.rotation);copy.GroupId="";_lastSourceId=sourceId;_lastCopyId=copy.InstanceId;}
+                if(copy!=null&&clayJson!=null)Sculpt.SculptBody.Attach(copy,Sculpt.SculptBody.Parse(clayJson),clayJson);
             }
             else
             {

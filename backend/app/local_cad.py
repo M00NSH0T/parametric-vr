@@ -4,7 +4,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 class LocalCadRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    template: Literal["box", "cylinder", "tube", "hex_prism", "wine_glass", "spur_gear"]
+    template: Literal["box", "cylinder", "tube", "hex_prism", "wine_glass", "spur_gear", "sphere", "cone", "pyramid", "wedge", "torus"]
     values: dict[str, float] = Field(default_factory=dict)
 
 
@@ -14,6 +14,12 @@ DEFINITIONS = {
     "cylinder": [("diameter",40,1,500),("height",60,1,500)],
     "tube": [("outer_diameter",40,2,500),("inner_diameter",30,1,495),("height",50,1,500)],
     "hex_prism": [("across_flats",19.05,2,200),("height",12,1,300)],
+    # HSET-37 (owner, 2026-12-13): more starting shapes than box and cylinder.
+    "sphere": [("diameter",80,2,500)],
+    "cone": [("bottom_diameter",50,1,500),("top_diameter",0,0,500),("height",60,1,500)],
+    "pyramid": [("base_width",50,1,500),("base_depth",50,1,500),("height",50,1,500)],
+    "wedge": [("width",60,1,500),("depth",40,1,500),("height",30,1,500)],
+    "torus": [("ring_diameter",60,2,500),("tube_diameter",16,1,250)],
     "wine_glass": [("total_height",200,80,400),("base_diameter",75,30,150),("stem_diameter",8,3,30),
                    ("stem_height",90,20,250),("bowl_diameter",85,30,160),("rim_diameter",60,20,160),("wall_thickness",1.5,.5,6)],
 }
@@ -40,6 +46,16 @@ return extrude(make_face(Polyline(*points,close=True)),p['height'])-Cylinder(p['
     "cylinder": "return Cylinder(p['diameter']/2, p['height'], align=(Align.CENTER, Align.CENTER, Align.MIN))",
     "tube": "return Cylinder(p['outer_diameter']/2,p['height'],align=(Align.CENTER,Align.CENTER,Align.MIN))-Cylinder(min(p['inner_diameter']/2,p['outer_diameter']/2-.5),p['height'],align=(Align.CENTER,Align.CENTER,Align.MIN))",
     "hex_prism": "return extrude(RegularPolygon(p['across_flats']/(2*cos(pi/6)),6,rotation=30),p['height'])",
+    # Every shape stands on z = 0 and is centred on the z axis, like the on-device meshes in LocalTemplates.cs.
+    "sphere": "return Pos(0,0,p['diameter']/2)*Sphere(p['diameter']/2)",
+    "cone": "return Cone(p['bottom_diameter']/2,p['top_diameter']/2,p['height'],align=(Align.CENTER,Align.CENTER,Align.MIN))",
+    "pyramid": """w=p['base_width']/2; d=p['base_depth']/2
+base=[Vector(-w,-d,0),Vector(w,-d,0),Vector(w,d,0),Vector(-w,d,0)]; apex=Vector(0,0,p['height'])
+faces=[Face(Wire.make_polygon(list(reversed(base)),close=True))]+[Face(Wire.make_polygon([base[i],base[(i+1)%4],apex],close=True)) for i in range(4)]
+return Solid(Shell(faces))""",
+    # A ramp: the upright face at x = -width/2 (the device's +x, since Unity x = -CAD x), sloping down to x = +width/2.
+    "wedge": "w=p['width']/2\nreturn extrude(Plane.XZ*Polygon((-w,0),(w,0),(-w,p['height']),align=None),amount=p['depth']/2,both=True)",
+    "torus": "return Pos(0,0,p['tube_diameter']/2)*Torus(p['ring_diameter']/2,p['tube_diameter']/2)",
     "wine_glass": """h=p['total_height']; base=p['base_diameter']/2; stem=p['stem_diameter']/2
 bh=max(3,h*.02); sh=min(p['stem_height'],h-bh-20); bowl=h-sh-bh; start=bh+sh
 r=p['bowl_diameter']/2; rim=p['rim_diameter']/2; wall=p['wall_thickness']; belly=start+bowl*.35
@@ -85,5 +101,7 @@ def source(req):
         raise ValueError("Tube inner diameter must be at least 1 mm smaller than outer diameter")
     if req.template=="wine_glass":
         wine_glass_constraints(values)
+    if req.template=="torus" and values['tube_diameter']>values['ring_diameter']-1:
+        raise ValueError("Torus tube must be at least 1 mm thinner than the ring diameter")
     body="\n".join("    "+line for line in BUILDERS[req.template].splitlines())
     return "from build123d import *\nfrom math import cos, sin, tan, acos, pi\nPARAMS = "+repr(params)+"\ndef build(p):\n"+body+"\n"

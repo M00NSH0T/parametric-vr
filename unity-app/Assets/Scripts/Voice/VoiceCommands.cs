@@ -16,6 +16,18 @@ namespace ParametricVR.Voice
             string command=transcript.Trim().TrimEnd('.','!','?').ToLowerInvariant();
             switch(command)
             {
+                case "snap auto":case "auto snap":case "smart snap":case "snap by size":case "dimension snap on":case "grip snap on":DimensionSnap.Set(DimensionSnap.Auto);return true;
+                case "dimension snap off":case "grip snap off":case "free drag":case "snap dimensions off":DimensionSnap.Set(DimensionSnap.Off);return true;
+                case "snap to an eighth":case "snap to eighth inch":case "snap to an eighth inch":case "snap to eighths":DimensionSnap.SetInches(1d/8);return true;
+                case "snap to a quarter":case "snap to quarter inch":case "snap to a quarter inch":case "snap to quarters":DimensionSnap.SetInches(1d/4);return true;
+                case "snap to a sixteenth":case "snap to sixteenth inch":case "snap to sixteenths":DimensionSnap.SetInches(1d/16);return true;
+                case "snap to half inch":case "snap to a half inch":case "snap to halves":DimensionSnap.SetInches(1d/2);return true;
+                case "snap to an inch":case "snap to one inch":case "snap to inches":DimensionSnap.SetInches(1);return true;
+                case "snap to a millimeter":case "snap to a millimetre":case "snap to one millimeter":case "snap to millimeters":case "snap to millimetres":DimensionSnap.SetMm(1);return true;
+                case "snap to five millimeters":case "snap to 5 millimeters":case "snap to five millimetres":DimensionSnap.SetMm(5);return true;
+                case "snap to half a millimeter":case "snap to half a millimetre":DimensionSnap.SetMm(.5);return true;
+                case "snap to a tenth":case "snap to tenths":case "snap to a tenth of a millimeter":DimensionSnap.SetMm(.1);return true;
+                case "snap to a centimeter":case "snap to a centimetre":DimensionSnap.SetMm(10);return true;
                 case "use inches":case "switch to inches":case "imperial units":DisplayUnits.Set("in");return true;
                 case "use metric":case "switch to metric":case "metric units":DisplayUnits.Set("mm");return true;
                 case "undo":WorkspaceHistory.Undo();return true;
@@ -35,10 +47,17 @@ namespace ParametricVR.Voice
                 case "select similar":case "select matching":SpatialSelection.SelectSimilar();return true;
                 case "fill holes":case "fill all holes":FastenTool.Replicate(ParametricModel.Selected);return true;
                 case "snap on":case "magnetic snap":case "snap parts":AssemblySystem.SnapOnRelease=true;AppStatus.Set("Snap on: a pin let go near a matching bore seats and mates itself");return true;
+                case "export 3mf":case "export three mf":case "3mf":case "send to bambu":case "send to bambu studio":case "print this":case "export for printing":ParametricVR.IO.ExportManager.ExportSelected3mf();return true;
                 case "make a drawing":case "export drawing":case "engineering drawing":case "2d drawing":case "drawing":ParametricVR.IO.ExportManager.ExportSelectedDrawing();return true;
                 case "revolve":case "lathe":case "revolve sketch":SketchTool.BeginRevolve();return true;
                 case "loft":case "loft sketch":SketchTool.BeginLoft();return true;
                 case "through all":case "cut through":case "through":SketchTool.ThroughAll();return true;
+                case "show dimensions":case "show sizes":case "dimensions on":DirectEditHandles.SetDimensions(true);return true;
+                case "hide dimensions":case "hide sizes":case "dimensions off":DirectEditHandles.SetDimensions(false);return true;
+                case "round edges":case "round these edges":case "round it":case "fillet":SelectionBar.FinishEdges("fillet");return true;
+                case "bevel edges":case "bevel these edges":case "bevel it":case "chamfer":SelectionBar.FinishEdges("chamfer");return true;
+                case "groove":case "cut a groove":case "add a groove":case "ring groove":SelectionBar.GrooveFace();return true;
+                case "pull":case "pull face":case "pull the face":case "push pull":SelectionBar.PullFace();return true;
                 case "path copy":case "copy along path":case "copy along a path":case "array along path":PathCopy.Begin();return true;
                 case "snap off":case "no snap":AssemblySystem.SnapOnRelease=false;AppStatus.Set("Snap off");return true;
                 case "show controls":case "show hints":case "hide hints":ControllerHints.Toggle();return true;
@@ -61,9 +80,17 @@ namespace ParametricVR.Voice
                 case "capture object":case "capture view":AcquisitionPanel.Instance?.Command("capture");return true;
                 case "find this object":AcquisitionPanel.Instance?.Command("search");return true;
                 case "new camera acquisition":AcquisitionPanel.Instance?.Command("new");return true;
-                case "view one to one":case "actual size":WorkspaceState.ResetView();return true;
-                case "save workspace":WorkspaceState.Save();return true;
-                case "load workspace":WorkspaceState.Load();return true;
+                case "view one to one":WorkspaceState.ResetView();return true;
+                case "shrink me":case "shrink":case "make me small":if(!WorkspaceState.Shrunk)WorkspaceState.ShrinkTo(10,ParametricModel.Selected);else WorkspaceState.ShrinkStep(1);return true;
+                case "shrink me more":case "smaller":WorkspaceState.ShrinkStep(1);return true;
+                case "bigger":case "grow me":WorkspaceState.ShrinkStep(-1);return true;
+                case "full size":case "normal size":case "actual size":case "back to full size":WorkspaceState.FullSize();return true;
+                case "save workspace":case "save project":Projects.SaveQuietly();return true;
+                case "save as":case "save project as":Projects.SaveAsPrompt();return true;
+                case "new project":Projects.New();return true;
+                case "open project":case "projects":case "show projects":PartsLibraryPanel.Instance?.Show("projects");return true;
+                case "import parts":case "import parts from a project":case "import from another project":PartsLibraryPanel.Instance?.ShowImport();return true;
+                case "load workspace":Projects.Reopen();return true;
                 case "motor demo":RoboticsPanel.CreateDemo();return true;
                 case "mate parts":AssemblySystem.BeginMate();return true;
                 case "reset simulation":AssemblySystem.ResetSimulation();return true;

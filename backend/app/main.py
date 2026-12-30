@@ -34,8 +34,15 @@ logging.basicConfig(level=logging.INFO)
 
 @asynccontextmanager
 async def lifespan(app):
-    async with mcp.session_manager.run():
-        yield
+    import asyncio
+    from . import shop
+    prices = asyncio.create_task(shop.price_loop()) if shop.price_loop_enabled() else None
+    try:
+        async with mcp.session_manager.run(), assistant_mcp.manager.run():
+            yield
+    finally:
+        if prices is not None:
+            prices.cancel()
 
 app = FastAPI(title="Parametric VR Backend", version="0.1.0",lifespan=lifespan)
 app.include_router(acquisition.router)
@@ -43,10 +50,19 @@ app.include_router(robotics.router)
 app.include_router(hardware.router)
 app.include_router(cad_operations.router)
 app.include_router(runtime_control.router)
+from . import compatibility; app.include_router(compatibility.router)
+from . import fits
+app.include_router(fits.router)
 app.include_router(components.router)
 app.include_router(gearing.router)
 from . import drawings; app.include_router(drawings.router)
+from . import exports; app.include_router(exports.router)
+from . import storage; app.include_router(storage.router)
+from . import shop; app.include_router(shop.router)
+from . import assistant; app.include_router(assistant.router)
+from . import scanning; app.include_router(scanning.router)
 app.mount('/mcp',mcp_http_app)
+from . import assistant_mcp; app.mount('/assistant-mcp',assistant_mcp.http_app)
 CAD_PART_PREFIX = re.compile(r"^cad part\b[\s,:.!—–-]*", re.IGNORECASE)
 
 
@@ -191,6 +207,14 @@ def create_feature_model(req: FeatureModelRequest) -> ModelResponse:
     )
 
 
+def _failure_reason(exc: Exception) -> str:
+    """Last meaningful line of a model-code failure, e.g. "Standard_DomainError", without the traceback."""
+    lines = [line.strip() for line in str(exc).splitlines() if line.strip() and not set(line.strip()) <= set("^~ ")]
+    last = lines[-1] if lines else type(exc).__name__
+    last = last.rsplit(".", 1)[-1] if last.startswith("OCP.") else last
+    return last[:160]
+
+
 @app.post("/models/{model_id}/regenerate", response_model=ModelResponse)
 def regenerate(model_id: str, req: RegenerateRequest) -> ModelResponse:
     loaded = store.load(model_id)
@@ -203,7 +227,10 @@ def regenerate(model_id: str, req: RegenerateRequest) -> ModelResponse:
     try:
         result = run_model_code(code, values=values)
     except ExecutionError as exc:
-        raise HTTPException(500, f"Regeneration failed: {exc}") from exc
+        # The part's own code cannot build these values (owner, Quest 2026-12-14: a dragonfly part's handles "did
+        # nothing" while the headset retried a 500 three times). 422 says "these values", so the headset puts the last
+        # values that built back instead of retrying, and the short reason fits its status line.
+        raise HTTPException(422, f"the shape cannot be built with these values ({_failure_reason(exc)})") from exc
 
     store.update_params(model_id, result.params)
     return ModelResponse(
@@ -269,6 +296,35 @@ async def import_step_preview(request: Request) -> Response:
 
 
 MAX_AUDIO_BYTES = 25 * 1024 * 1024  # Whisper upload limit
+MIN_SPEECH_S = 0.35                  # the provider rejects clips under 0.1 s; anything this short is a tap
+SILENCE_RMS = 0.004                  # full scale = 1.0; quieter than this holds no speech
+# Words transcription models are known to produce from silence or breath.
+SILENCE_PHRASES = {"thank you", "thank you.", "thanks for watching", "thanks for watching!", "you", "bye", "bye.",
+                   "thank you for watching", "thank you for watching.", ".", "so", "okay", "okay."}
+TRANSCRIBE_HINT = ("ParametricVR CAD workbench. Millimetres, inches, M3, M4, NEMA 17, Raspberry Pi, ESC, "
+                   "fillet, chamfer, extrude, revolve, loft, sweep, hollow, sculpt, 3MF, Bambu Studio.")
+
+
+def wav_level(data: bytes) -> tuple[float, float] | None:
+    """(seconds, RMS 0..1) of a 16-bit PCM WAV, or None when it is not one."""
+    import wave
+    try:
+        with wave.open(io.BytesIO(data), "rb") as clip:
+            if clip.getsampwidth() != 2 or clip.getframerate() <= 0:
+                return None
+            frames = clip.readframes(clip.getnframes())
+            seconds = clip.getnframes() / clip.getframerate()
+    except (wave.Error, EOFError):
+        return None
+    import array
+    samples = array.array("h")
+    samples.frombytes(frames[: len(frames) // 2 * 2])
+    if not samples:
+        return seconds, 0.0
+    step = max(1, len(samples) // 200000)
+    picked = samples[::step]
+    rms = (sum(v * v for v in picked) / len(picked)) ** .5 / 32768
+    return seconds, rms
 
 
 @app.post("/transcribe", response_model=TranscribeResponse)
@@ -282,22 +338,36 @@ async def transcribe(request: Request) -> TranscribeResponse:
             raise HTTPException(413, "Voice clips are limited to 25 MiB")
         wav.extend(chunk)
     if len(wav) < 100:
-        raise HTTPException(400, "Empty audio")
+        raise HTTPException(422, "Nothing was recorded; tap the mic, speak, then tap it again")
+    level = wav_level(bytes(wav))
+    if level is not None:
+        seconds, rms = level
+        if seconds < MIN_SPEECH_S:
+            raise HTTPException(422, "That was too short to hear; tap the mic, speak, then tap it again")
+        if rms < SILENCE_RMS:
+            return TranscribeResponse(text="")
 
-    def call_whisper() -> str:
+    def call_provider() -> str:
         from openai import OpenAI
         client = OpenAI(timeout=60, max_retries=1)
         result = client.audio.transcriptions.create(
-            model="whisper-1",
+            model=os.environ.get("TRANSCRIBE_MODEL", "gpt-4o-transcribe"),
             file=("speech.wav", io.BytesIO(bytes(wav)), "audio/wav"),
+            prompt=TRANSCRIBE_HINT,
         )
         return result.text.strip()
 
     try:
         # The OpenAI client is synchronous; keep it off the event loop so MCP,
         # runtime-control polling and other requests stay responsive.
-        text = await run_in_threadpool(call_whisper)
+        text = await run_in_threadpool(call_provider)
     except Exception as exc:  # noqa: BLE001 - network/auth/format errors from the provider
-        log.warning("Transcription failed: %s", type(exc).__name__)
+        status = getattr(exc, "status_code", None)
+        log.warning("Transcription failed: %s %s", type(exc).__name__, status or "")
+        if status == 400:
+            raise HTTPException(422, "The speech service could not use that recording; try speaking a little longer") from exc
         raise HTTPException(502, "Speech transcription service failed; try again") from exc
+    quiet = level is not None and level[1] < 0.02
+    if quiet and text.lower().strip() in SILENCE_PHRASES:
+        text = ""
     return TranscribeResponse(text=text)

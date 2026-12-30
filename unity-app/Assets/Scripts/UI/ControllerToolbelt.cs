@@ -85,18 +85,53 @@ namespace ParametricVR.UI
         void OnDestroy(){QuickOpen=false;if(_wheel!=null)Destroy(_wheel);}
     }
 
+    /// <summary>
+    /// Where a palette lives: on the left controller (pinned) or floating in the room. Owner, Quest test 2026-12-08: the
+    /// pinned palette was "way too big" (a 68 cm panel at 72 %, about 49 cm wide, held 16 cm above the hand and pushed
+    /// forward into the middle of the view, hiding new parts) and pinning it somewhere was awkward. Following Tilt Brush /
+    /// Blocks hand palettes and Valve's wrist-held concepts, a pinned palette is now a small tablet (about a third size,
+    /// ~22 cm) whose bottom edge sits just above the controller and which faces the head, so lowering the hand clears the
+    /// view. Floating palettes are half size. The pin button on the handle row swaps between the two; dragging the cyan
+    /// handle and letting go near the left controller pins it, letting go anywhere else leaves it floating there.
+    /// </summary>
     public class ControllerPaletteAnchor : MonoBehaviour
     {
+        public const float PinnedScale=.33f,FloatingScale=.55f;
         public bool Pinned {get;private set;}
         bool _opened;
-        public void Opened(){if(!_opened){_opened=true;if(RigRefs.IsXR)SetPinned(true);}}
-        public void Toggle(){SetPinned(!Pinned);}
-        public void SetPinned(bool value)
+        UIButton _pinButton;
+        /// <summary>First opening: on the left controller in the headset, at floating size elsewhere.</summary>
+        public void Opened(){if(!_opened){_opened=true;SetPinned(RigRefs.IsXR,!RigRefs.IsXR);}}
+        public void Toggle()
         {
-            Pinned=value&&RigRefs.IsXR;transform.localScale=Vector3.one*(Pinned ? .72f : 1f);if(Pinned&&isActiveAndEnabled)Claim();
-            AppStatus.Set(Pinned?"Palette pinned to your left controller":"Palette floating · drag its cyan handle to reposition");
+            bool pin=!Pinned;SetPinned(pin);
+            // Unpinned from the button: float it beside the view rather than leaving it hanging off the hand.
+            if(!pin&&RigRefs.Head!=null)PlaceBesideView();
         }
-        void OnEnable(){if(Pinned)Claim();}
+        public void AttachPinButton(UIButton button){_pinButton=button;RefreshPinButton();}
+        void RefreshPinButton(){if(_pinButton!=null){_pinButton.Caption=Pinned?"Float":"Pin";_pinButton.SetSelected(Pinned);}}
+        /// <summary>Half size, 70 cm out and 30 cm to the left of the view's centre, a little below the eyes, facing the head.</summary>
+        public void PlaceBesideView()
+        {
+            var head=RigRefs.Head;if(head==null)return;
+            var forward=Vector3.ProjectOnPlane(head.forward,Vector3.up);if(forward.sqrMagnitude<1e-4f)forward=Vector3.forward;forward.Normalize();
+            var left=Vector3.Cross(forward,Vector3.up).normalized;
+            transform.position=head.position+forward*.7f+left*.3f-Vector3.up*.1f;
+            transform.rotation=Quaternion.LookRotation(transform.position-head.position,Vector3.up);
+        }
+        public void SetPinned(bool value,bool quiet=false)
+        {
+            Pinned=value&&RigRefs.IsXR;transform.localScale=Vector3.one*(Pinned ? PinnedScale : FloatingScale);if(Pinned&&isActiveAndEnabled)Claim();
+            RefreshPinButton();
+            if(!quiet)AppStatus.Set(Pinned?"Palette on your left controller · drag the cyan bar away to leave it somewhere":"Palette floating · drag the cyan bar to move it, or back to your left hand to pin it");
+        }
+        /// <summary>Let go of a dragged palette: near the left controller it pins there, anywhere else it stays put.</summary>
+        public void DroppedAt(Vector3 handlePosition)
+        {
+            if(RigRefs.IsXR&&RigRefs.LeftHand!=null&&Vector3.Distance(handlePosition,RigRefs.LeftHand.position)<.22f)SetPinned(true);
+            else AppStatus.Set("Palette left here · the pin button puts it back on your controller");
+        }
+        void OnEnable(){if(Pinned)Claim();else transform.localScale=Vector3.one*FloatingScale;}
         /// <summary>One palette on the left controller at a time (owner, Quest test 2026-12-06: a second menu pinned to the same
         /// controller blended into the first). The palette now shown takes the spot; any other palette pinned there is hidden,
         /// and the workbench comes back when the newer one closes. Floating palettes are left where the user put them.</summary>
@@ -112,8 +147,11 @@ namespace ParametricVR.UI
         void LateUpdate()
         {
             if(!Pinned||RigRefs.LeftHand==null||RigRefs.Head==null||RigRefs.LeftHand.position.sqrMagnitude<.01f)return;
-            transform.position=RigRefs.LeftHand.position+Vector3.up*.16f+RigRefs.Head.forward*.10f;
-            var direction=transform.position-RigRefs.Head.position;
+            // Bottom edge just above the controller (the panels hang about .3 m below their origin at full size, so the
+            // origin sits ~.13 m up at a third), nudged toward the body's midline so the right hand reaches it easily.
+            var head=RigRefs.Head;var right=Vector3.ProjectOnPlane(head.right,Vector3.up).normalized;
+            transform.position=RigRefs.LeftHand.position+Vector3.up*.125f+right*.03f;
+            var direction=transform.position-head.position;
             if(direction.sqrMagnitude>.01f)transform.rotation=Quaternion.LookRotation(direction,Vector3.up);
         }
     }

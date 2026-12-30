@@ -23,7 +23,10 @@ namespace ParametricVR.UI
             ("undo", "Undo", false, WorkspaceHistory.Undo), ("redo", "Redo", false, WorkspaceHistory.Redo),
             ("measure", "Measure", false, () => { MeasureTool.Toggle(); PanelDock.CloseAll(); }),
             ("section", "Section", false, SectionView.Toggle), ("explode", "Explode", false, ExplodeView.Toggle),
-            ("save", "Save", true, WorkspaceState.Save),
+            ("save", "Save", true, Projects.Save),
+            ("shrinkme", "Size", false, WorkspaceState.ToggleShrink),
+            ("interference", "Collide", false, GrabContact.Toggle),
+            ("focus", "Area", false, FocusArea.BeginPlacing),
         };
 
         /// <summary>Palm-up test for the left controller. Opens when its top is rolled outward (away from the body) past 55°
@@ -43,8 +46,8 @@ namespace ParametricVR.UI
             _ring = new GameObject("Wrist quick menu");
             for (int i = 0; i < Items.Length; i++)
             {
-                var item = Items[i]; float a = (90 - i * 60) * Mathf.Deg2Rad;
-                UI3D.IconButton(_ring.transform, new Vector3(Mathf.Cos(a) * .068f, Mathf.Sin(a) * .068f, -.004f), new Vector2(.052f, .05f), item.glyph, item.caption,
+                var item = Items[i]; float a = (90 - i * 360f / Items.Length) * Mathf.Deg2Rad;
+                UI3D.IconButton(_ring.transform, new Vector3(Mathf.Cos(a) * .084f, Mathf.Sin(a) * .084f, -.004f), new Vector2(.052f, .05f), item.glyph, item.caption,
                     () => { item.action(); Haptics.Pulse(.4f, .03f); }, item.run ? UI3D.RunTint : UI3D.ViewTint);
             }
             _ring.SetActive(false);
@@ -54,7 +57,7 @@ namespace ParametricVR.UI
         {
             if (_ring == null) return;
             if (!RigRefs.IsXR || RigRefs.LeftHand == null || RigRefs.Head == null) { if (Open) Show(false); return; }
-            bool busy = OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, OVRInput.Controller.LTouch) || SketchTool.Active || PathCopy.Active || SectionView.Held || ControllerToolbelt.QuickOpen;
+            bool busy = OVRInput.Get(OVRInput.Button.PrimaryHandTrigger, OVRInput.Controller.LTouch) || SketchTool.Active || PathCopy.Active || SectionView.Held || FocusArea.Held || ControllerToolbelt.QuickOpen;
             bool palm = !busy && PalmUp(RigRefs.LeftHand.position, RigRefs.LeftHand.rotation, RigRefs.Head.position, RigRefs.Head.rotation, Open);
             if (!palm) { _since = -1; if (Open) Show(false); return; }
             if (Open) return;

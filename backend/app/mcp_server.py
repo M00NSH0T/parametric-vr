@@ -140,7 +140,8 @@ def workshop_nudge(model_id:str,parameter:str,direction:Literal[-1,1],coarse:boo
 
 @mcp.tool()
 def workshop_pose(model_id:str,position_m:Vector3,rotation_xyzw:Quaternion,runtime_id:str='')->dict:
-    """Place/orient a part in Unity world coordinates (Y-up meters), preserving engineering dimensions."""
+    """Place/orient a part in design-space coordinates (Unity axes, Y-up metres at true size; the same as the room while the
+    owner is full size and has not moved the design space). Shrinking the owner never changes these numbers. Preserves dimensions."""
     return runtime_control.enqueue('pose',dict(model_id=model_id,position_m=position_m,rotation_xyzw=rotation_xyzw),runtime_id)
 
 
@@ -205,10 +206,56 @@ def workshop_drive(model_id:str,mode:Literal['motor','servo','thrust','linear','
 
 
 @mcp.tool()
-def workshop_collision(model_id:str='',shape:Literal['auto','convex','voxel']|None=None,mechanism_contacts:bool|None=None,runtime_id:str='')->dict:
+def workshop_collision(model_id:str='',shape:Literal['auto','convex','voxel']|None=None,mechanism_contacts:bool|None=None,solid:bool|None=None,runtime_id:str='')->dict:
     """Physics contact settings. shape (per part): convex hull (wheels/rollers roll smoothly, high-grip material), voxel (concave parts), auto (convex for
-    cylinder/tube/gear/wheel/prop parts). mechanism_contacts (workspace): false = parts joined through mates ignore each other (default), true = they collide (cams, latches). Pauses physics."""
-    return runtime_control.enqueue('collision',dict(model_id=model_id or None,shape=shape,mechanism_contacts=mechanism_contacts),runtime_id)
+    cylinder/tube/gear/wheel/prop parts). mechanism_contacts (workspace): false = parts joined through mates ignore each other (default), true = they collide (cams, latches). Pauses physics.
+    solid (workspace, assembly editing): true (default) = parts cannot pass through each other while moved; turning it back on settles the
+    assembly (pins near bores snap in, overlapping parts move apart by the smallest step); false = parts pass through each other."""
+    return runtime_control.enqueue('collision',dict(model_id=model_id or None,shape=shape,mechanism_contacts=mechanism_contacts,solid=solid),runtime_id)
+
+
+_LENGTH_MM = {"mm": 1, "cm": 10, "m": 1000, "in": 25.4}
+
+
+def snapshot_parts(runtime_id: str = '') -> list[dict]:
+    """The connected workspace's parts as the compatibility check reads them (kind or template, lengths in mm)."""
+    state = runtime_control.inspect(runtime_id) if runtime_id else None
+    if state is None:
+        runtimes = (runtime_control.inspect() or {}).get('runtimes', [])
+        online = [r for r in runtimes if r.get('online')]
+        state = online[0] if len(online) == 1 else None
+    if not state:
+        raise ValueError('Connect one running Unity workbench, or give runtime_id')
+    parts = []
+    for m in (state.get('snapshot') or {}).get('models', []):
+        values = {}
+        for p in m.get('parameters') or []:
+            try:
+                values[p['name']] = float(p['value']) * _LENGTH_MM.get(p.get('unit', ''), 1)
+            except (KeyError, TypeError, ValueError):
+                continue
+        parts.append(dict(id=m.get('id', ''), name=m.get('name', ''), kind=m.get('kind') or '', template=m.get('template') or '', values=values))
+    return parts
+
+
+@mcp.tool()
+def component_fits(runtime_id: str = '') -> dict:
+    """Library parts sized for what is already in the workspace: the shaft sizes it uses (rods, motor shafts, bores) with bearings,
+    collars, couplers, pulleys, wheels and gears bored to each, and gears that mesh with each gear there (same module and pressure angle,
+    1:1 / 2:1 / 1:2 / 3:1, racks, rings, bevel, worm pairs). Each item has kind and values ready for cad_component; group target_id is the
+    shaft or gear it goes with. Same list as the headset's Fits project page."""
+    from .compatibility import ProjectPart, compatible
+    return compatible([ProjectPart(**p) for p in snapshot_parts(runtime_id)])
+
+
+@mcp.tool()
+def workshop_focus_area(action:Literal['place','move','resize','clear'],centre_m:list[float]|None=None,radius_m:Annotated[float,Field(gt=0,le=1)]|None=None,
+                        area_id:str='',runtime_id:str='')->dict:
+    """The owner's areas of interest: translucent orbs they place on a part to say "here" / "this area". The snapshot's focus_areas lists them
+    (centre_m and radius_m in design-space metres, the parts each touches with the surface point nearest its centre, and current=true for the
+    one "this area" means). place makes a new area at centre_m (radius_m, default 20 mm); move/resize change area_id (default: the current
+    area); clear removes area_id, or every area when area_id is empty. Usually the owner places them; use this to point something out."""
+    return runtime_control.enqueue('focus_area',dict(action=action,centre_m=centre_m,radius_m=radius_m,area_id=area_id or None),runtime_id)
 
 
 @mcp.tool()
@@ -237,6 +284,15 @@ def workshop_camera(action:Literal['start','stop','capture'],model_id:str='',dir
 def workshop_physics(action:Literal['run','pause','reset','demo','record','gravity_on','gravity_off'],runtime_id:str='')->dict:
     """Run/pause/reset physics, create the robotics demo, toggle motion CSV recording, or switch gravity (pauses physics). Inspect measured scene state afterward."""
     return runtime_control.enqueue('physics',dict(action=action),runtime_id)
+
+
+@mcp.tool()
+def workshop_view(owner_size:float,focus_model_id:str='',runtime_id:str='')->dict:
+    """Shrink the owner to look closely (view only): owner_size 1 = full size, 0.1 = a tenth (parts look 10x bigger),
+    down to 0.01; above 1 gives an overview. Centres on focus_model_id (or the selected part) at the spot in front of the
+    owner. Nothing is resized: dimensions, positions and mates stay exactly as they are; owner_size 1 puts the design space
+    back where it was. Physics runs only at full size."""
+    return runtime_control.enqueue('view',dict(owner_size=owner_size,focus_model_id=focus_model_id),runtime_id)
 
 
 @mcp.tool()
@@ -285,6 +341,25 @@ def workshop_review_motor(component_index:int,role:Literal['housing','rotor','co
 def workshop_robotics(action:Literal['infer','apply_reviewed','proxy','cut'],runtime_id:str='')->dict:
     """Infer imported motor components or apply reviewed roles, explicit shaft proxy or pivot-plane cut. Inspect decomposition state before applying."""
     return runtime_control.enqueue('robotics',dict(action=action),runtime_id)
+
+
+@mcp.tool()
+async def store_read_page(url:str,kind:str|None=None)->dict:
+    """Read a shop product page: name, price, currency, spec table, CAD / spec-sheet links, and the library family and values
+    (stated / standard size / assumed) it would be modelled with. Build it with cad_component(kind, values); nothing is saved."""
+    return await backend('POST','/shop/fetch',dict(url=url,kind=kind))
+
+
+@mcp.tool()
+async def store_send_to_headset(url:str,kind:Literal['product','spec']='product')->dict:
+    """Queue a shop page or spec-sheet link for the headset (Library > From PC) so the owner can import it in VR."""
+    return await backend('POST','/shop/inbox',dict(url=url,kind=kind))
+
+
+@mcp.tool()
+async def store_saved_parts(category:str='')->dict:
+    """Saved store parts with current price, weekly price history and the cheapest in each category."""
+    return await backend('GET','/shop/parts'+(f'?category={category}' if category else ''))
 
 
 class LocalMCPBoundary:

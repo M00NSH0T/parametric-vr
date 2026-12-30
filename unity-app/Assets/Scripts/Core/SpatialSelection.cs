@@ -21,6 +21,16 @@ namespace ParametricVR.Core
             else if(!Selection.Add(model)&&toggle)Selection.Remove(model);
         }
         public static bool Contains(ParametricModel model)=>Selection.Contains(model);
+        /// <summary>Empty the multi-selection.</summary>
+        public static void Clear(){Selection.Clear();}
+        /// <summary>The selected parts (one unless multi-select is on).</summary>
+        public static ParametricModel[] SelectedParts()
+        {
+            Selection.RemoveWhere(m=>m==null);
+            var list=Selection.Where(m=>m.gameObject.activeInHierarchy).ToList();
+            var current=ParametricModel.Selected;if(list.Count==0&&current!=null)list.Add(current);
+            return list.ToArray();
+        }
         /// <summary>Selects every part like the selected one (same library part and sizes, or same template and values) for moving or grouping together.</summary>
         public static void SelectSimilar()
         {
@@ -48,7 +58,7 @@ namespace ParametricVR.Core
     public static class LocalCadRequest
     {
         // Templates with an exact-solid counterpart in backend/app/local_cad.py.
-        static readonly HashSet<string> BackendTemplates=new HashSet<string>{"box","cylinder","tube","hex_prism","wine_glass","spur_gear"};
+        static readonly HashSet<string> BackendTemplates=new HashSet<string>{"box","cylinder","tube","hex_prism","wine_glass","spur_gear","sphere","cone","pyramid","wedge","torus"};
         /// <summary>Request body for /models/local, or null when the part has no exact-solid adapter.</summary>
         public static string For(ParametricModel model)
         {

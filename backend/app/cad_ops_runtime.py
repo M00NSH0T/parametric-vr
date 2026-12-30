@@ -1,6 +1,6 @@
 """Kernel operations used by persisted, editable CAD feature histories (mm/Z-up)."""
 from math import cos, sin, pi, radians
-from build123d import (Axis, Plane, Vector, Part, ShapeList, GeomType, mirror, fillet,
+from build123d import (Axis, Plane, Vector, Part, ShapeList, GeomType, mirror, fillet, scale,
                       chamfer, Helix, Circle, Polyline, Spline, make_face, sweep,
                       Cylinder, Align, Pos, split, Keep, Rot, offset, Kind, revolve, Location)
 
@@ -18,6 +18,9 @@ def combine_shapes(shape, tool, mode):
     """Boolean of two parts: 0 union, 1 cut (tool removed), 2 intersect (common volume)."""
     mode = int(round(mode))
     result = shape + tool if mode == 0 else shape - tool if mode == 1 else shape & tool
+    # HSET-39: Join makes one part to print; parts that do not touch would stay separate pieces inside it.
+    if mode == 0 and len(result.solids()) > len(shape.solids()):
+        raise ValueError("The parts don't touch, so they can't become one part · move them together first (Snap on closes faces flush)")
     if not result.solids():
         raise ValueError("The parts do not overlap" if mode == 2 else "The cut removed the whole part")
     return result
@@ -47,9 +50,49 @@ def apply_operation(shape, operation, settings):
             bounds = shape.bounding_box()
             z = bounds.max.Z if scope == "top" else bounds.min.Z
             edges = ShapeList(e for e in edges if abs(e.center().Z - z) < 1e-5)
+        elif scope == "picked":
+            # Edges the user pointed at: the edge nearest each picked point, within 3 mm.
+            chosen = []
+            for p in settings.get("edge_points", []):
+                point = Vector(*p)
+                near = min(edges, key=lambda e: e.distance_to(point))
+                if near.distance_to(point) > 3:
+                    raise ValueError("A picked point is not on an edge any more; pick the edges again")
+                if not any(near.is_same(c) for c in chosen):
+                    chosen.append(near)
+            edges = ShapeList(chosen)
+        elif scope == "face":
+            # Every edge round the picked face where it meets another face at an angle (Fusion / Onshape fillet by
+            # face); smooth (tangent) joins and seams are left alone.
+            chosen = []
+            for point, normal in picked_faces(settings):
+                face = picked_face(shape, point, normal)
+                for e in face.edges():
+                    if creased(shape, face, e) and not any(e.is_same(c) for c in chosen):
+                        chosen.append(e)
+            edges = ShapeList(chosen)
         if not edges:
             raise ValueError("No edges in this scope; choose another edge set")
-        result = fillet(edges, settings["radius"]) if operation == "fillet" else chamfer(edges, settings["radius"])
+        word = "round" if operation == "fillet" else "bevel"
+
+        def finish(size):
+            out = fillet(edges, size) if operation == "fillet" else chamfer(edges, size)
+            if not out.is_valid or len(out.solids()) != 1:
+                raise ValueError("invalid")
+            return out
+        try:
+            result = finish(settings["radius"])
+        except Exception as exc:
+            # A round of exactly half a bar's width (a full-round end) is the kernel's limit and fails;
+            # 0.001 mm under it builds, with no flat anyone could see.
+            result = None
+            if settings["radius"] > .01:
+                try:
+                    result = finish(settings["radius"] - .001)
+                except Exception:
+                    result = None
+            if result is None:
+                raise ValueError(f"A {settings['radius']:g} mm {word} does not fit these edges; try a smaller size") from exc
     elif operation == "taper":
         from OCP.BRepOffsetAPI import BRepOffsetAPI_DraftAngle
         from OCP.gp import gp_Dir, gp_Pln, gp_Pnt
@@ -78,10 +121,17 @@ def apply_operation(shape, operation, settings):
             result=(shape-envelope)+thread
     elif operation in ("hole", "pocket", "boss"):
         result = placed_feature(shape, operation, settings)
+    elif operation == "groove":
+        result = groove_feature(shape, settings)
+    elif operation == "pull":
+        result = pull_face(shape, settings)
     elif operation == "profile":
         result = profile_feature(shape, settings)
     elif operation == "shell":
         result = shell_part(shape, settings)
+    elif operation == "scale":
+        # Uniform about the origin: the base centre of every template, so the part grows up from where it stands.
+        result = scale(shape, by=settings["percent"] / 100)
     elif operation == "array":
         result = array_part(shape, settings)
     elif operation == "sweep":
@@ -97,14 +147,38 @@ def apply_operation(shape, operation, settings):
 
 
 def shell_part(shape, settings):
-    """Hollow the part to a wall thickness, leaving the top or bottom face open (0 none, 1 top, 2 bottom)."""
-    faces = shape.faces()
+    """Hollow the part to a wall thickness (SOLIDWORKS / Fusion Shell). open: 0 sealed (a closed void inside),
+    1 top face open, 2 bottom face open, 3 the faces the user picked open (any number, flat or curved), so a
+    cube can be a closed box, a 5-sided box or a 4-sided tube. Works on any solid the kernel can offset."""
+    thickness = settings["thickness"]
     open_face = int(round(settings.get("open", 1)))
-    openings = [] if open_face == 0 else [faces.sort_by(Axis.Z)[-1 if open_face == 1 else 0]]
     size = shape.bounding_box().size
-    if settings["thickness"] * 2 >= min(size.X, size.Y, size.Z):
+    if thickness * 2 >= min(size.X, size.Y, size.Z):
         raise ValueError("Wall thickness must be less than half the part's smallest size")
-    return offset(shape, amount=-settings["thickness"], openings=openings, kind=Kind.INTERSECTION)
+    if open_face == 3:
+        openings = [picked_face(shape, p, n) for p, n in settings.get("openings", [])]
+        if not openings:
+            raise ValueError("Pick the faces to leave open first")
+    elif open_face in (1, 2):
+        openings = [shape.faces().sort_by(Axis.Z)[-1 if open_face == 1 else 0]]
+    else:
+        openings = []
+    before = shape.volume
+    problem = None
+    # Sharp inner corners first (a box stays a box); rounded ones when the kernel cannot meet the walls there.
+    for kind in (Kind.INTERSECTION, Kind.ARC):
+        try:
+            if openings:
+                result = offset(shape, amount=-thickness, openings=openings, kind=kind)
+            else:
+                result = shape - offset(shape, amount=-thickness, kind=kind)  # sealed: the void is the part shrunk
+            if result.is_valid and len(result.solids()) == 1 and 0 < result.volume < before - 1e-6:
+                return result
+            problem = "the result was not one solid"
+        except Exception as exc:  # the kernel's offset can refuse small rounds or tight corners
+            problem = str(exc) or type(exc).__name__
+    raise ValueError("Could not hollow this shape at " + f"{thickness:g}" + " mm (" + problem + "); try a thinner wall, "
+                     "or rounds larger than the wall")
 
 
 def array_part(shape, settings):
@@ -196,6 +270,101 @@ def symmetric_copies(planes, settings):
     return copies
 
 
+def picked_faces(settings):
+    """The (point, normal) of every face the user picked: the newer ``faces`` list, else the single ``face``."""
+    if settings.get("faces"):
+        return [(tuple(p), tuple(n)) for p, n in settings["faces"]]
+    return [(settings["face"], settings["face_normal"])]
+
+
+def picked_face(shape, point, normal, planar=False):
+    """The face the user picked: the nearest face within 1 mm of the point whose outward normal there
+    agrees with the picked normal (so the inside and outside of a thin wall are told apart)."""
+    p, n = Vector(*point), Vector(*normal).normalized()
+    best = None
+    for face in shape.faces():
+        if planar and face.geom_type != GeomType.PLANE:
+            continue
+        distance = face.distance_to(p)
+        if distance > 1 or (best is not None and distance >= best[0]):
+            continue
+        try:
+            if face.normal_at(p).dot(n) < .7:
+                continue
+        except Exception:
+            continue
+        best = (distance, face)
+    if best is None:
+        raise ValueError("The picked face is not there any more (or is not flat); pick it again")
+    return best[1]
+
+
+def creased(shape, face, edge):
+    """True when the edge joins the face to another face at more than about 10 degrees."""
+    middle = edge.position_at(.5)
+    for other in shape.faces():
+        if other.is_same(face) or not any(edge.is_same(e) for e in other.edges()):
+            continue
+        return face.normal_at(middle).dot(other.normal_at(middle)) < .985
+    return False  # a seam inside one face
+
+
+def pull_face(shape, settings):
+    """Press-pull a flat face (Fusion Press Pull, Onshape Move/Offset Face, SpaceClaim Pull, SketchUp
+    Push/Pull): the whole face moves out by distance (material added) or in (removed), holes in it
+    and all. Works on any part, imported ones included."""
+    from build123d import extrude
+    distance = settings["distance"]
+    if abs(distance) < .01:
+        raise ValueError("Pull the face by more than zero")
+    picks = [((settings["x"], settings["y"], settings["z"]), (settings["nx"], settings["ny"], settings["nz"]))]
+    picks += [(tuple(p), tuple(n)) for p, n in settings.get("more_faces", [])]
+    faces = [picked_face(shape, point, normal, planar=True) for point, normal in picks]  # all found before any moves
+    result = shape
+    for face in faces:
+        n = face.normal_at(face.position_at(.5, .5))
+        tool = extrude(face, amount=abs(distance), dir=n if distance > 0 else -n)
+        result = result + tool if distance > 0 else result - tool
+    if len(result.solids()) != 1:
+        raise ValueError("Pushing the face that far splits or removes the part; try less")
+    return result
+
+
+def groove_feature(shape, settings):
+    """A ring groove round a round face (piston ring, O-ring seat, circlip): the cylindrical face
+    nearest the picked point, cut width wide and depth deep, centred on the point's height along
+    the face's own axis. An outside face gets an outside groove; a bore (normal toward the axis)
+    an inside one. Plays the part of a revolve-cut, the usual CAD way to make one."""
+    point = Vector(settings["x"], settings["y"], settings["z"])
+    faces = [f for f in shape.faces() if f.geom_type == GeomType.CYLINDER]
+    if not faces:
+        raise ValueError("A groove goes round a round face; pick the curved side of a part")
+    face = min(faces, key=lambda f: f.distance_to(point))
+    if face.distance_to(point) > 1:
+        raise ValueError("The picked point is not on a round face any more; pick the face again")
+    axis = face.axis_of_rotation
+    direction = axis.direction.normalized()
+    centre = axis.position + direction * (point - axis.position).dot(direction)
+    radius = face.radius
+    width, depth = settings["width"], settings["depth"]
+    if depth <= 0:
+        raise ValueError("Give the groove a depth above zero")
+    radial = point - centre
+    outside = radial.dot(Vector(settings["nx"], settings["ny"], settings["nz"])) >= 0
+    lead = .5  # reach past the surface so the cut is clean
+    if outside:
+        if depth >= radius:
+            raise ValueError(f"The groove depth must be less than the {radius:g} mm radius")
+        tool = Cylinder(radius + lead, width) - Cylinder(radius - depth, width)
+    else:
+        tool = Cylinder(radius + depth, width)
+    before = shape.volume
+    result = shape - Plane(origin=centre, z_dir=direction) * tool
+    if abs(result.volume - before) < 1e-6:
+        raise ValueError("The groove does not reach the part; pick a point on the round face")
+    return result
+
+
 def placed_feature(shape, operation, settings):
     from build123d import Box, SlotOverall, extrude
     bounds = shape.bounding_box()
@@ -211,6 +380,16 @@ def placed_feature(shape, operation, settings):
         lead = .5  # start just outside the face so coplanar cuts stay robust
         if operation == "hole":
             tool = Cylinder(settings["diameter"] / 2, depth + lead, align=(Align.CENTER, Align.CENTER, Align.MAX))
+            kind, head = int(round(settings.get("type", 0))), settings.get("head_diameter", 0)
+            if kind and head <= settings["diameter"]:
+                raise ValueError("The head diameter must be larger than the hole")
+            if kind == 1:  # counterbore: a wider, flat-bottomed seat for a cap screw head
+                tool = tool + Cylinder(head / 2, settings["head_depth"] + lead, align=(Align.CENTER, Align.CENTER, Align.MAX))
+            elif kind == 2:  # countersink: a 90 degree cone for a flat-head screw
+                from build123d import Cone
+                sink = (head - settings["diameter"]) / 2
+                tool = tool + Pos(0, 0, -lead) * Cone(settings["diameter"] / 2, head / 2, sink, align=(Align.CENTER, Align.CENTER, Align.MAX)) + \
+                    Cylinder(head / 2, lead, align=(Align.CENTER, Align.CENTER, Align.MAX))
         elif settings.get("rounded", 1) and settings["length"] > settings["width"]:
             tool = extrude(SlotOverall(settings["length"], settings["width"]), amount=-(depth + lead))
         else:
@@ -272,8 +451,18 @@ def profile_feature(shape, settings):
     (cuts), perpendicular to the plane, by the signed ``extrude`` distance in mm."""
     from build123d import extrude
     plane, sketch, amount = sketch_plane(settings), profile_sketch(settings), settings["extrude"]
+    if settings.get("through", 0) >= .5 and (amount < 0 or settings.get("cut_out")):
+        # Through all: farther than any point of the part, so the cut always comes out the far side.
+        reach = 2 * shape.bounding_box().diagonal + 10
+        amount = reach if amount > 0 else -reach
     if abs(amount) < .05:
         raise ValueError("Pull the profile out or push it in by at least 0.05 mm")
+    if amount > 0 and settings.get("cut_out"):
+        before = shape.volume
+        result = shape - plane * extrude(sketch, amount=amount)
+        if abs(result.volume - before) < 1e-6:
+            raise ValueError("The cut reaches nothing on that side of the face; push it in to cut the part, or Extrude instead")
+        return result
     if amount > 0:
         embed = min(.5, amount)  # overlap the face so the new material fuses
         before = len(shape.solids())

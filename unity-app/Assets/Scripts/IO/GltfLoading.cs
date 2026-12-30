@@ -60,6 +60,14 @@ namespace ParametricVR.IO
                     import.Dispose();
                     return null;
                 }
+                // Owner, Quest 2026-12-14: an AI part turned from blue to grey after a dimension change. The backend's GLB
+                // has no material for an uncoloured part, so glTFast drew it in its plain default grey, while the same
+                // part reopened from a project or brought back by undo is drawn from its saved mesh in the app's blue
+                // part material. Uncoloured GLBs now get that part material, so a part looks the same however it arrives;
+                // GLBs that carry colours (catalog hardware, coloured AI parts) keep them.
+                if (import.MaterialCount == 0)
+                    foreach (var renderer in root.GetComponentsInChildren<Renderer>())
+                        renderer.sharedMaterials = System.Linq.Enumerable.ToArray(System.Linq.Enumerable.Repeat(ParametricVR.Parametric.ParametricModel.PartMaterial, Mathf.Max(1, renderer.sharedMaterials.Length)));
                 GltfAssetOwner.Attach(root, import);
                 return root;
             }

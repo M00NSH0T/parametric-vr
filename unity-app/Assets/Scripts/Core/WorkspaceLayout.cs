@@ -26,10 +26,11 @@ namespace ParametricVR.Core
         }
         public void Recenter()
         {
-            var head=RigRefs.Head;if(head==null)return;
+            var head=RigRefs.Head;if(head==null){AppStatus.Set("Recenter needs the headset's view");return;}
             var forward=Vector3.ProjectOnPlane(head.forward,Vector3.up);
             if(forward.sqrMagnitude<.01f)forward=Vector3.forward;
             transform.SetPositionAndRotation(head.position-Vector3.up*1.6f,Quaternion.LookRotation(forward.normalized,Vector3.up));
+            AppStatus.Set("Workspace recentred in front of you");
         }
     }
 }

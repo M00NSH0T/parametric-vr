@@ -55,3 +55,30 @@ def test_generate_unknown_prompt_without_llm_key(monkeypatch):
 
 def test_export_bad_id():
     assert client.get("/models/nope123/export").status_code == 404
+
+
+def test_regenerate_values_the_code_cannot_build_is_a_422_with_a_short_reason():
+    """Owner, Quest 2026-12-14: a generated part's grips 'did nothing' while the headset retried a 500 with a
+    traceback. Values the part's own code cannot build answer 422 and a one-line reason; the stored values stay."""
+    from app import store
+
+    code = (
+        "from build123d import *\n"
+        "PARAMS = [{\"name\": \"flat\", \"label\": \"Flat\", \"value\": 3, \"unit\": \"mm\", \"min\": 0, \"max\": 5}]\n"
+        "def build(p):\n"
+        "    return Box(20, 10, p[\"flat\"])\n"
+    )
+    params = [{"name": "flat", "label": "Flat", "value": 3, "unit": "mm", "min": 0, "max": 5}]
+    model_id = store.save("flat test part", code, params)
+    try:
+        ok = client.post(f"/models/{model_id}/regenerate", json={"values": {"flat": 4}})
+        assert ok.status_code == 200, ok.text
+        bad = client.post(f"/models/{model_id}/regenerate", json={"values": {"flat": 0}})
+        assert bad.status_code == 422, bad.text
+        detail = bad.json()["detail"]
+        assert detail.startswith("the shape cannot be built with these values (")
+        assert "Traceback" not in detail and "\n" not in detail and len(detail) < 220
+        assert store.load(model_id)[2][0]["value"] == 4
+    finally:
+        for suffix in (".py", ".json"):
+            (store.STORE_DIR / f"{model_id}{suffix}").unlink(missing_ok=True)

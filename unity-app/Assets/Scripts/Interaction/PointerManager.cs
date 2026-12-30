@@ -51,7 +51,7 @@ namespace ParametricVR.Interaction
             HoverDimension=null;HoverStation=null;
             if(ControllerToolbelt.QuickOpen){_laser.enabled=false;return;}
             // The sketch tool reads the trigger itself; the laser still shows where it points.
-            bool sketching=SketchTool.CapturesPointer||PathCopy.CapturesPointer;
+            bool sketching=SketchTool.CapturesPointer||PathCopy.CapturesPointer||Sculpt.SculptTool.CapturesPointer;
             if (!TryGetRay(out var ray, out bool pressed, out bool down, out bool up))
             {
                 _laser.enabled = false;
@@ -104,22 +104,7 @@ namespace ParametricVR.Interaction
                     NearDragging=near;
                     draggable.OnDragStart(hit.point);
                 }
-                else
-                {
-                    var clickable = hit.collider.GetComponentInParent<IPointerClickable>();
-                    clickable?.OnPointerClick(hit.point);
-
-                    var model = hit.collider.GetComponentInParent<ParametricModel>();
-                    if (model != null && (FastenTool.TryPlace(model, hit.point, hit.normal) || GearMesh.TryPick(model) || MeasureTool.TryPick(model, hit.point, hit.normal) || CombineTool.TryPick(model))) { }
-                    else if (model != null && ParametricVR.UI.CadToolsPanel.TryPlace(model, hit.point, hit.normal)) { }
-                    else if (model != null)
-                    {
-                        model.Select(toggle: true);
-                        AssemblySystem.Pick(model,hit.point,hit.normal);
-                        ParametricVR.UI.EngineeringPanel.PickBoundary(model,hit.point,hit.normal);
-                        ParametricVR.UI.RoboticsPanel.PickPivot(model,hit.point,hit.normal);
-                    }
-                }
+                else Click(hit);
             }
 
             if (down)
@@ -144,6 +129,36 @@ namespace ParametricVR.Interaction
                 _dragTarget = null;
                 NearDragging=false;
             }
+        }
+
+        /// <summary>What a trigger click does where the ray meets something that is not dragged: press a button, or act on a
+        /// part (place a screw / hole, pick for a tool, pick an edge or face of the selected part, or select it).</summary>
+        static void Click(RaycastHit hit)
+        {
+            var clickable = hit.collider.GetComponentInParent<IPointerClickable>();
+            clickable?.OnPointerClick(hit.point);
+
+            var model = hit.collider.GetComponentInParent<ParametricModel>();
+            if (model != null && (FocusArea.TryPick(model, hit.point) || FastenTool.TryPlace(model, hit.point, hit.normal) || GearMesh.TryPick(model) || MeasureTool.TryPick(model, hit.point, hit.normal) || CombineTool.TryPick(model))) { }
+            else if (model != null && ParametricVR.UI.CadToolsPanel.TryPlace(model, hit.point, hit.normal)) { }
+            // A click on the part that is already selected picks the edge or face under the ray (round, bevel, extrude, cut).
+            else if (model != null && FeaturePick.TryClick(model, hit)) { }
+            else if (model != null)
+            {
+                model.Select(toggle: true);
+                AssemblySystem.Pick(model,hit.point,hit.normal);
+                ParametricVR.UI.EngineeringPanel.PickBoundary(model,hit.point,hit.normal);
+                ParametricVR.UI.RoboticsPanel.PickPivot(model,hit.point,hit.normal);
+            }
+        }
+        /// <summary>Scripted input (tests, tool-built models): a trigger click with the ray coming in along -normal onto a world point,
+        /// taking exactly the path a controller click takes. False when nothing is there.</summary>
+        public static bool ClickAt(Vector3 worldPoint, Vector3 worldNormal)
+        {
+            var n = worldNormal.normalized;
+            if (!Physics.Raycast(new Ray(worldPoint + n * .05f, -n), out var hit, .1f)) return false;
+            LastRay = new Ray(worldPoint + n * .3f, -n);
+            Click(hit); return true;
         }
 
         bool TryGetRay(out Ray ray, out bool pressed, out bool down, out bool up)

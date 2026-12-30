@@ -35,6 +35,8 @@ namespace ParametricVR.UI
     {
         public static EngineeringPanel Instance;
         static int _picking;
+        /// <summary>A click on a part is wanted for a load, support or probe.</summary>
+        public static bool PickingBoundary=>_picking!=0;
         static string _owner;
         static BoundaryPlane _support,_load;
         TextMesh _info;GameObject _content,_overlay;bool _busy;
@@ -68,9 +70,9 @@ namespace ParametricVR.UI
             // Water at 20 C: 998 kg/m3, kinematic viscosity 1.0e-6 m2/s (the old preset used the
             // dynamic viscosity 1e-3 Pa s as if it were kinematic: a fluid 1000x too thick).
             Button(.105f,-.01f,"Air / water",()=>{bool air=_settings.density_kg_m3<2;_settings.density_kg_m3=air?998:1.225f;_settings.viscosity_m2_s=air?1e-6f:.000015f;Refresh();});
-            Button(-.105f,-.06f,"Clear boundaries",()=>{_support=_load=null;_owner=null;Refresh();});
-            Button(.105f,-.06f,"Clear result",()=>{if(_overlay!=null)Destroy(_overlay);});
-            Button(-.105f,-.11f,"Stress / strain",()=>{_strainView=!_strainView;if(_resultModel!=null&&_result!=null)RenderResult(_resultModel,_result);});
+            Button(-.105f,-.06f,"Clear boundaries",()=>{bool any=_support!=null||_load!=null;_support=_load=null;_owner=null;Refresh();AppStatus.Set(any?"Picked support and load cleared; the defaults apply":"No picked support or load to clear; the defaults apply");});
+            Button(.105f,-.06f,"Clear result",()=>{if(_overlay!=null){Destroy(_overlay);AppStatus.Set("Analysis result cleared");}else AppStatus.Set("No analysis result to clear");});
+            Button(-.105f,-.11f,"Stress / strain",()=>{_strainView=!_strainView;if(_resultModel!=null&&_result!=null)RenderResult(_resultModel,_result);AppStatus.Set((_strainView?"Showing strain":"Showing stress")+(_result!=null?"":" once a stress analysis has run"));});
             Button(.105f,-.11f,"Probe field",()=>{_picking=3;AppStatus.Set("Select a point on the analyzed part to inspect its field");});
             Button(-.105f,-.16f,"Save analysis",SaveAnalysis);
             Button(.105f,-.16f,"Iterations +",()=>{_settings.iterations=_settings.iterations>=4000?1000:_settings.iterations*2;Refresh();});

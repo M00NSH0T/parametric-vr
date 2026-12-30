@@ -42,7 +42,7 @@ namespace ParametricVR.Interaction
                     var a = part.transform.TransformPoint(vertices[triangles[3 * f]]);
                     var b = part.transform.TransformPoint(vertices[triangles[3 * f + 1]]);
                     var c = part.transform.TransformPoint(vertices[triangles[3 * f + 2]]);
-                    var n = Vector3.Cross(b - a, c - a); if (n.sqrMagnitude < 1e-14f) continue; n.Normalize();
+                    var n = Vector3.Cross(b - a, c - a); if (n.sqrMagnitude < 1e-14f) continue; n /= Mathf.Sqrt(n.sqrMagnitude); // Normalize() zeroes anything under 1e-5 (small triangles in metres)
                     if (hasNormals && Vector3.Dot(n, part.transform.TransformDirection(normals[triangles[3 * f]] + normals[triangles[3 * f + 1]] + normals[triangles[3 * f + 2]])) < 0) n = -n;
                     var centre = (a + b + c) / 3;
                     for (int k = 0; k < 4; k++)

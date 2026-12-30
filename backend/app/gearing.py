@@ -20,7 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field
 router = APIRouter(prefix="/gearing", tags=["Gearing"])
 
 # Gear family → how it meshes. Gearboxes and planetary sets carry their own ratio.
-EXTERNAL = {"gear_spur", "gear_pinion", "gear_helical", "gear_herringbone", "gear_cluster", "gear_sector", "gear_worm_wheel"}
+EXTERNAL = {"print_spur_gear", "print_herringbone_gear", "gear_spur", "gear_pinion", "gear_helical", "gear_herringbone", "gear_cluster", "gear_sector", "gear_worm_wheel"}
 KINDS = {**{k: "external" for k in EXTERNAL}, "gear_internal": "internal", "gear_rack": "rack", "gear_bevel": "bevel",
          "gear_miter": "bevel", "gear_spiral_bevel": "bevel", "gear_worm": "worm", "gear_planetary_set": "planetary",
          "gear_cycloidal_disc": "cycloidal", "spur_gear": "external"}

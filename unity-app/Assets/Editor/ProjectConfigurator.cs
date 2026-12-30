@@ -48,6 +48,9 @@ namespace ParametricVR.EditorTools
             {
                 metaConfig.enableNSCConfig=true;
                 metaConfig.securityXmlPath="Assets/NetworkSecurity/lan_network_security_config.xml";
+                // In-hand scanning (HSET-40) tracks the free hand while the other keeps its controller.
+                metaConfig.handTrackingSupport=OVRProjectConfig.HandTrackingSupport.ControllersAndHands;
+                metaConfig.handTrackingFrequency=OVRProjectConfig.HandTrackingFrequency.HIGH;
                 EditorUtility.SetDirty(metaConfig);
             }
 

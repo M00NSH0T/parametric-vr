@@ -18,6 +18,8 @@ namespace ParametricVR.UI
         public static RoboticsPanel Instance;
         GameObject _content;TextMesh _info;SegmentResult _parts;ParametricModel _source;int _revision,_part;
         string _gearFirst;float _ratio=2;bool _ratioOverride;static bool _pickPivot;bool _busy;
+        /// <summary>A click on a part is wanted for a joint pivot.</summary>
+        public static bool PickingPivot=>_pickPivot;
         float _cutOffsetMM=-2;
         public bool Busy=>_busy;
         public string AIReviewState=>Newtonsoft.Json.JsonConvert.SerializeObject(new{source_id=_source?.InstanceId,source_revision=_revision,can_decouple=_parts?.can_decouple,message=_parts?.message,
@@ -61,7 +63,7 @@ namespace ParametricVR.UI
             if(page=="Joints")
             {
                 B(0,0,"Revolute (hinge)",()=>AssemblySystem.BeginMate("revolute"));B(1,0,"Slider",()=>AssemblySystem.BeginMate("slider"));
-                B(0,1,"Auto mate / pin in bore",()=>AssemblySystem.BeginMate("auto"));B(1,1,"Release mates",AssemblySystem.RemoveSelectedMates);
+                B(0,1,"Suggest mates",AssemblySystem.BeginMate);B(1,1,"Release mates",AssemblySystem.RemoveSelectedMates);
                 B(0,2,"Pick pivot / axis",()=>{_pickPivot=true;AppStatus.Set("Select an end face: its center hit and normal define the joint pivot/axis");});
                 B(1,2,"Stroke · "+(link!=null&&link.kind=="slider"?F(link.stroke*1000)+" mm":"slider"),()=>{if(link==null||link.kind!="slider"){AppStatus.Set("Select a part with a slider mate");return;}Number("Slider travel (total)",link.stroke*1000,"mm",v=>{WorkspaceHistory.Record();link.stroke=Mathf.Clamp(v,1,2000)*.001f;});});
                 B(0,3,"Couple two shafts",Couple);B(1,3,"Gear ratio · "+F(_ratio),()=>Number("Gear ratio B/A",_ratio,"count",v=>{_ratio=Mathf.Clamp(v,.05f,20);_ratioOverride=true;}));
@@ -74,10 +76,10 @@ namespace ParametricVR.UI
                 B(0,1,"Rotor thrust (prop)",()=>Drive("thrust"));B(1,1,"Linear actuator",()=>Drive("linear"));
                 B(0,2,"Air cylinder",()=>Drive("pneumatic"));B(1,2,"Drive off",()=>Drive("off"));
                 string unit=DriveUnit(link);
-                B(0,3,"Target · "+(link!=null?F(link.target)+" "+unit:"—"),()=>{if(link==null)return;Number("Drive target ("+unit+")",link.target,unit,v=>{WorkspaceHistory.Record();link.target=v;});});
-                B(1,3,"Reverse",()=>{if(link!=null)link.target=-link.target;});
+                B(0,3,"Target · "+(link!=null?F(link.target)+" "+unit:"—"),()=>{if(link==null){AppStatus.Set("Select a part joined by a mate first (Joints page), then give it a drive");return;}Number("Drive target ("+unit+")",link.target,unit,v=>{WorkspaceHistory.Record();link.target=v;});});
+                B(1,3,"Reverse",()=>{if(link==null){AppStatus.Set("Select a part joined by a mate first (Joints page), then give it a drive");return;}WorkspaceHistory.Record();link.target=-link.target;AppStatus.Set("Drive reversed: target "+F(link.target)+" "+unit);ShowPage(_page);});
                 string effort=EffortLabel(link);
-                B(0,4,effort+" · "+(link!=null?EffortValue(link):"—"),()=>{if(link==null)return;bool bore=link.drive=="pneumatic";Number(effort,bore?link.effort*1000:link.effort,bore?"mm":link.drive=="thrust"||link.kind=="slider"?"N":"N m",v=>{WorkspaceHistory.Record();link.effort=bore?Mathf.Clamp(v,2,500)*.001f:Mathf.Clamp(v,.0001f,10000);});});
+                B(0,4,effort+" · "+(link!=null?EffortValue(link):"—"),()=>{if(link==null){AppStatus.Set("Select a part joined by a mate first (Joints page), then give it a drive");return;}bool bore=link.drive=="pneumatic";Number(effort,bore?link.effort*1000:link.effort,bore?"mm":link.drive=="thrust"||link.kind=="slider"?"N":"N m",v=>{WorkspaceHistory.Record();link.effort=bore?Mathf.Clamp(v,2,500)*.001f:Mathf.Clamp(v,.0001f,10000);});});
                 B(1,4,"Run / pause",AssemblySystem.StartSimulation);
             }
             else if(page=="Simulate")
@@ -95,7 +97,7 @@ namespace ParametricVR.UI
             else
             {
                 B(0,0,"Infer motor parts",()=>StartCoroutine(Infer()));B(1,0,"Apply reviewed split",Apply);
-                B(0,1,"Next component",()=>{if(_parts!=null)_part=(_part+1)%_parts.components.Length;});B(1,1,"Change role",()=>{if(_parts==null)return;var p=_parts.components[_part];p.role=p.role=="housing"?"rotor":p.role=="rotor"?"component":"housing";});
+                B(0,1,"Next component",()=>{if(_parts==null||_parts.components.Length==0){AppStatus.Set("Press Infer motor parts first");return;}_part=(_part+1)%_parts.components.Length;AppStatus.Set("Reviewing component "+(_part+1)+" of "+_parts.components.Length+": "+_parts.components[_part].role);});B(1,1,"Change role",()=>{if(_parts==null||_parts.components.Length==0){AppStatus.Set("Press Infer motor parts first");return;}var p=_parts.components[_part];p.role=p.role=="housing"?"rotor":p.role=="rotor"?"component":"housing";AppStatus.Set("Component "+(_part+1)+" is now the "+p.role);});
                 B(0,2,"Shaft proxy",Proxy);B(1,2,"Pick pivot / axis",()=>{_pickPivot=true;AppStatus.Set("Select an end face: its center hit and normal define the joint pivot/axis");});
                 B(0,3,"Split at pivot plane",()=>StartCoroutine(Cut()));B(1,3,"Cut offset · "+F(_cutOffsetMM)+" mm",()=>Number("Offset from pivot plane",_cutOffsetMM,"mm",v=>_cutOffsetMM=v));
             }

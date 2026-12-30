@@ -586,6 +586,221 @@ def minus(d):
     line(d, (110, 256), (402, 256), w=56)
 
 
+# ---- clay sculpting (owner request 2026-12-06: a Shapelab-style sculpt mode) ----
+def blob(cx, cy, r, lumps=.12, start=0.0, end=2 * pi, n=72):
+    pts = []
+    for k in range(n + 1):
+        a = start + (end - start) * k / n
+        rr = r * (1 + lumps * sin(3 * a + .4) + lumps * .5 * cos(5 * a))
+        pts.append((cx + rr * cos(a), cy + rr * sin(a)))
+    return pts
+
+
+@glyph
+def sculpt(d):
+    d.line(blob(230, 290, 150), fill=WHITE, width=W, joint="curve")
+    line(d, (330, 190), (440, 80), w=36)
+    ring(d, 305, 215, 34, w=22)
+
+
+@glyph
+def clay(d):
+    d.polygon(blob(256, 290, 150), fill=WHITE)
+    line(d, (256, 40), (256, 150), w=34)
+    line(d, (201, 95), (311, 95), w=34)
+
+
+@glyph
+def carve(d):
+    d.line(blob(256, 300, 160), fill=WHITE, width=W, joint="curve")
+    d.chord((176, 170, 336, 330), 200, 340, fill=WHITE)
+    line(d, (190, 70), (322, 70), w=34)
+
+
+@glyph
+def smooth(d):
+    pts = [(70 + 12 * k, 200 + 55 * sin(k * .9) * (1 - k / 32)) for k in range(31)]
+    d.line(pts, fill=WHITE, width=W, joint="curve")
+    line(d, (70, 360), (442, 360))
+
+
+@glyph
+def drag(d):
+    d.line(blob(200, 300, 120), fill=WHITE, width=W, joint="curve")
+    arrow(d, 250, 250, 430, 90, head=80)
+
+
+@glyph
+def flatten(d):
+    pts = blob(256, 300, 160)
+    d.line([(x, max(y, 200)) for x, y in pts], fill=WHITE, width=W, joint="curve")
+    line(d, (80, 120), (432, 120), w=40)
+    arrow(d, 256, 60, 256, 170, head=50, w=24)
+
+
+@glyph
+def inflate(d):
+    ring(d, 256, 256, 95)
+    for a in range(0, 360, 60):
+        x, y = cos(radians(a)), sin(radians(a))
+        arrow(d, 256 + 135 * x, 256 + 135 * y, 256 + 225 * x, 256 + 225 * y, head=45, w=24)
+
+
+@glyph
+def symmetric(d):
+    d.line(blob(256, 270, 150, lumps=0, start=-pi / 2, end=pi / 2, n=36), fill=WHITE, width=W, joint="curve")
+    d.line([(512 - x, y) for x, y in blob(256, 270, 150, lumps=0, start=-pi / 2, end=pi / 2, n=36)], fill=WHITE, width=W, joint="curve")
+    for y in range(60, 460, 70):
+        line(d, (256, y), (256, y + 35), w=20)
+
+
+@glyph
+def print_(d):
+    # a 3D printer: frame, gantry with nozzle, layered part on the bed
+    box(d, 70, 60, 442, 452, r=20)
+    line(d, (70, 150), (442, 150))
+    fbox(d, 220, 150, 292, 205, r=8)
+    poly(d, [(236, 205), (276, 205), (256, 240)], fill=True)
+    line(d, (110, 400), (402, 400))
+    for i, y in enumerate((370, 340, 310)):
+        fbox(d, 190 + i * 12, y - 20, 322 - i * 12, y, r=6)
+
+
+@glyph
+def store(d):
+    # a shopping bag with handles
+    poly(d, [(110, 180), (402, 180), (430, 450), (82, 450)], fill=False)
+    d.arc([180, 70, 332, 260], 180, 360, fill=WHITE, width=W)
+    dot(d, 190, 230, 18)
+    dot(d, 322, 230, 18)
+
+
+@glyph
+def price(d):
+    # a price tag with a hole and a dollar sign
+    poly(d, [(90, 90), (270, 90), (440, 260), (260, 440), (90, 270)], fill=False)
+    ring(d, 170, 170, 30, w=22)
+    line(d, (318, 230), (278, 205), (240, 230), (250, 262), (300, 282), (308, 318), (268, 342), (226, 318), w=22)
+    line(d, (272, 180), (272, 365), w=18)
+
+
+@glyph
+def mic(d):
+    # a microphone capsule on a cradle and stand
+    fbox(d, 186, 60, 326, 300, r=70)
+    d.arc([126, 150, 386, 380], 0, 180, fill=WHITE, width=W)
+    line(d, (256, 380), (256, 450))
+    line(d, (170, 452), (342, 452))
+
+
+@glyph
+def assistant(d):
+    # a speech bubble holding a four-point spark: ask the AI anything
+    box(d, 60, 80, 452, 362, r=60)
+    poly(d, [(150, 356), (130, 450), (240, 360)], fill=True)
+    poly(d, [(256, 130), (282, 196), (348, 222), (282, 248), (256, 314), (230, 248), (164, 222), (230, 196)], fill=True)
+
+
+
+# HSET-37: starting shapes.
+@glyph
+def sphere(d):
+    ring(d, 256, 256, 190)
+    d.arc([66, 196, 446, 316], 0, 180, fill=WHITE, width=18)
+
+
+@glyph
+def cone(d):
+    poly(d, [(256, 60), (440, 400), (72, 400)])
+    d.arc([72, 350, 440, 450], 0, 180, fill=WHITE, width=W)
+
+
+@glyph
+def pyramid(d):
+    poly(d, [(256, 60), (450, 380), (300, 450), (62, 380)])
+    line(d, (256, 60), (300, 450))
+
+
+@glyph
+def wedge(d):
+    poly(d, [(80, 420), (432, 420), (432, 110)])
+    poly(d, [(432, 110), (470, 80), (470, 390), (432, 420)])
+
+
+@glyph
+def torus(d):
+    d.ellipse([50, 140, 462, 400], outline=WHITE, width=W)
+    d.ellipse([180, 230, 332, 300], outline=WHITE, width=W)
+
+
+@glyph
+def hexagon(d):
+    poly(d, [(256 + 190 * cos(radians(a)), 256 + 190 * sin(radians(a))) for a in range(30, 390, 60)])
+
+
+@glyph
+def shapes(d):
+    cube(d, 160, 330, 130)
+    ring(d, 360, 330, 80)
+    poly(d, [(256, 50), (340, 200), (172, 200)])
+
+
+@glyph
+def scale(d):
+    # a small square growing into a big one along its diagonal: scale in proportion
+    box(d, 60, 260, 250, 452, r=14)
+    box(d, 60, 60, 452, 452, w=18, r=24)
+    arrow(d, 200, 312, 400, 112, head=80)
+
+
+@glyph
+def shrinkme(d):
+    # a tiny person standing beside a big part: you get smaller, the part keeps its size
+    cube(d, 310, 250, 175)
+    ring(d, 82, 322, 32, w=24)
+    line(d, (82, 356), (82, 420), w=26)
+    line(d, (52, 380), (112, 380), w=26)
+    line(d, (82, 420), (60, 466), w=26)
+    line(d, (82, 420), (104, 466), w=26)
+
+
+@glyph
+def hand(d):
+    # an open hand holding a small cube: scan a part held in the hand
+    box(d, 120, 250, 330, 460, r=60)
+    for x, top in ((140, 110), (195, 70), (250, 80), (305, 120)):
+        line(d, (x, 260), (x, top), w=34)
+    line(d, (330, 360), (420, 270), w=34)
+    fbox(d, 360, 70, 470, 180, r=12)
+
+
+@glyph
+def regrip(d):
+    # a hand with a turning arrow: hold the part a new way
+    box(d, 150, 230, 362, 450, r=60)
+    for x, top in ((170, 120), (225, 90), (280, 100), (335, 140)):
+        line(d, (x, 240), (x, top), w=30)
+    d.arc([40, 40, 472, 472], 200, 330, fill=WHITE, width=W)
+    arrow(d, 400, 110, 440, 140, head=60, w=24)
+
+@glyph
+def focus(d):
+    # a translucent orb marking an area for the AI: sphere outline, equator, highlight and a speech tail
+    ring(d, 236, 236, 170)
+    d.arc([66, 186, 406, 286], 0, 180, fill=WHITE, width=18)
+    d.arc([126, 116, 236, 226], 190, 260, fill=WHITE, width=22)
+    dot(d, 236, 236, 26)
+    poly(d, [(360, 360), (470, 470), (330, 420)], fill=True)
+
+
+@glyph
+def fits(d):
+    # a gear on a shaft with a tick: parts that fit what is already there
+    line(d, (40, 300), (330, 300), w=40)
+    gear_shape(d, 190, 300, 150, teeth=9)
+    line(d, (330, 140), (390, 200), (480, 70), w=36)
+
+
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     for name, fn in GLYPHS.items():

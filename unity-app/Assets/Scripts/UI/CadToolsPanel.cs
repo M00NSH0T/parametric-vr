@@ -16,6 +16,8 @@ namespace ParametricVR.UI
         // the part's CAD frame (mm, Z-up); depth 0 cuts through all.
         public float hole_diameter_mm=3.2f,depth_mm,width_mm=3.2f,slot_length_mm=8,height_mm=6,pattern_radius_mm,clock_deg;
         public int count=1;public bool rounded=true;
+        // Hole Wizard style: "simple", "counterbore" or "countersink"; head sizes 0 = sized from the hole.
+        public string hole_type="simple";public float head_diameter_mm,head_depth_mm;
         public float[] point_mm=new float[3],normal={0,0,1};
         // Copies of the whole feature around the part's vertical centre axis, and mirroring
         // across its centre planes ("x" = left-right, "y" = front-back, "xy" = four corners).
@@ -44,7 +46,7 @@ namespace ParametricVR.UI
             UI3D.Quad(_content.transform,Vector3.zero,new Vector2(.60f,.57f),UI3D.PanelColor);
             UI3D.Label(_content.transform,new Vector3(-.27f,.245f,-.003f),"CAD features",13);
             var pages=new[]{"Holes","Finish","Shape","Symmetry","Curves"};for(int i=0;i<pages.Length;i++){string page=pages[i];_tabs[page]=UI3D.Button(_content.transform,new Vector3(-.236f+i*.118f,.183f,-.006f),new Vector2(.11f,.04f),page=="Holes"?"Holes & pins":page,()=>ShowPage(page));}
-            _status=UI3D.Label(_content.transform,new Vector3(-.27f,-.195f,-.003f),"Exact solid operations · source retained on failure",5.5f);
+            _status=UI3D.Label(_content.transform,new Vector3(-.27f,-.258f,-.003f),"Exact solid operations · source retained on failure",5.5f);
             ShowPage("Holes");_content.SetActive(false);
         }
         public void Toggle(){PanelDock.Toggle(_content);}
@@ -69,13 +71,26 @@ namespace ParametricVR.UI
             if(Busy||model==null)return;
             if(model!=ParametricModel.Selected)model.Select();
             var lp=model.transform.InverseTransformPoint(worldPoint);var ln=model.transform.InverseTransformDirection(worldNormal).normalized;
+            var clay=Sculpt.SculptBody.Of(model);
+            if(clay!=null)
+            {
+                // Exact clay features (part-local metres), on a 0.5 mm grid across the face like the CAD placement.
+                for(int axis=0;axis<3;axis++)if(Mathf.Abs(ln[axis])<=.5f)lp[axis]=Mathf.Round(lp[axis]*2000f)/2000f;
+                LastError=null;LastSucceeded=true;
+                if(operation=="hole")clay.AddHole(lp,ln,Settings.hole_diameter_mm*.001f,Settings.depth_mm*.001f);
+                else if(operation=="boss")clay.AddPin(lp,ln,Settings.hole_diameter_mm*.001f,Settings.height_mm*.001f);
+                else{LastSucceeded=false;AppStatus.Set("Slots on clay: sketch the slot's shape on the face and Cut it");}
+                return;
+            }
             // Hand picks are imprecise: snap to the face centre lines when close, and
             // to a 0.5 mm grid otherwise. Every value stays editable afterwards.
             var mesh=model.GeometryMesh();
-            if(mesh!=null)for(int axis=0;axis<3;axis++)
+            bool hasBox=mesh!=null;var box=hasBox?mesh.bounds:default;
+            if(FeaturePick.FaceBounds(model,lp,ln,out var face)){box=face;hasBox=true;} // the picked face's own centre lines
+            if(hasBox)for(int axis=0;axis<3;axis++)
             {
                 if(Mathf.Abs(ln[axis])>.5f)continue;
-                if(Mathf.Abs(lp[axis]-mesh.bounds.center[axis])<Mathf.Max(.0015f,mesh.bounds.size[axis]*.08f))lp[axis]=mesh.bounds.center[axis];
+                if(Mathf.Abs(lp[axis]-box.center[axis])<Mathf.Max(.0015f,box.size[axis]*.08f))lp[axis]=box.center[axis];
             }
             float Snap(float metres)=>Mathf.Round(metres*2000f)/2;
             // glTF import maps CAD (x,y,z) to Unity (-x,z,-y); invert it for the CAD frame.
@@ -107,19 +122,24 @@ namespace ParametricVR.UI
                 Item(Settings.count<=1?"Pattern · single":"Pattern · "+Settings.count+"× on r "+Mm(Settings.pattern_radius_mm),()=>Number("Bolt-circle count (1 = single)",Settings.count,"count",v=>{Settings.count=Mathf.Clamp(Mathf.RoundToInt(v),1,36);if(Settings.count>1)Number("Bolt-circle radius",Settings.pattern_radius_mm,"mm",r=>Settings.pattern_radius_mm=r);}));
                 Item(Settings.repeat<=1?"Copies around centre · 1":"Copies around centre · "+Settings.repeat+"×",()=>Number("Copies around the part centre (4 = quad arms)",Settings.repeat,"count",v=>Settings.repeat=Mathf.Clamp(Mathf.RoundToInt(v),1,12)));
                 Item("Mirror · "+MirrorText(Settings.mirror_axes),()=>{Settings.mirror_axes=Settings.mirror_axes=="none"?"x":Settings.mirror_axes=="x"?"y":Settings.mirror_axes=="y"?"xy":"none";ShowPage(_tab);});
+                Item("Hole · "+(Settings.hole_type=="simple"?"plain":Settings.hole_type),()=>{Settings.hole_type=Settings.hole_type=="simple"?"counterbore":Settings.hole_type=="counterbore"?"countersink":"simple";
+                    AppStatus.Set(Settings.hole_type=="simple"?"Plain holes":"Holes get a "+Settings.hole_type+" for the screw head (2 × the hole, editable after)");ShowPage(_tab);});
             }
             else if(tab=="Finish")
             {
-                Item("Round edges",()=>Apply("fillet"));Item("Bevel edges",()=>Apply("chamfer"));
-                Item("Radius / bevel · "+UnitsUtil.Format(Settings.radius_mm,"mm"),()=>Number("Edge radius / bevel",Settings.radius_mm,"mm",v=>Settings.radius_mm=v));
+                // Picked edges (FeaturePick) take priority; otherwise the edge set below.
+                bool picked=FeaturePick.HasEdges;
+                Item(picked?"Round picked edges":"Round edges",()=>{if(FeaturePick.HasEdges)SelectionBar.FinishEdges("fillet");else Apply("fillet");});
+                Item(picked?"Bevel picked edges":"Bevel edges",()=>{if(FeaturePick.HasEdges)SelectionBar.FinishEdges("chamfer");else Apply("chamfer");});
+                Item("Radius / bevel · "+(_radiusSet?UnitsUtil.Format(Settings.radius_mm,"mm"):"to suit the part"),()=>Number("Edge radius / bevel",_radiusSet?Settings.radius_mm:FeaturePick.DefaultSizeMm(ParametricModel.Selected),"mm",v=>{Settings.radius_mm=v;_radiusSet=true;SelectionBar.EdgeSizeMm=v;}));
                 Item("Edges · "+Settings.edges,()=>{Settings.edges=Settings.edges=="vertical"?"top":Settings.edges=="top"?"bottom":Settings.edges=="bottom"?"all":"vertical";ShowPage(_tab);});
                 Item("Taper walls",()=>Apply("taper"));Item("Angle · "+Settings.angle_deg+"°",()=>Number("Taper angle",Settings.angle_deg,"deg",v=>Settings.angle_deg=v));
                 Item("Thread selected",()=>Apply("thread"));Item("Thread settings",()=>ShowPage("Curves"));
             }
             else if(tab=="Shape")
             {
-                Item("Shell (hollow)",()=>Apply("shell"));Item("Wall · "+Mm(Settings.thickness_mm),()=>Number("Wall thickness",Settings.thickness_mm,"mm",v=>Settings.thickness_mm=Mathf.Max(.2f,v)));
-                Item("Open face · "+Settings.open_face,()=>{Settings.open_face=Settings.open_face=="top"?"bottom":Settings.open_face=="bottom"?"none":"top";ShowPage(_tab);});
+                Item(FeaturePick.FaceCount>0&&ReferenceEquals(FeaturePick.Model,ParametricModel.Selected)?"Hollow · "+FeaturePick.FaceCount+" picked open":"Hollow",HollowFromPanel);Item("Wall · "+Mm(Settings.thickness_mm),()=>Number("Wall thickness",Settings.thickness_mm,"mm",v=>Settings.thickness_mm=Mathf.Max(.2f,v)));
+                Item("Open face · "+(Settings.open_face=="none"?"none (sealed)":Settings.open_face),()=>{Settings.open_face=Settings.open_face=="top"?"bottom":Settings.open_face=="bottom"?"none":"top";ShowPage(_tab);});
                 Item("Copies · "+Settings.array_count,()=>Number("Copies including the original",Settings.array_count,"count",v=>Settings.array_count=Mathf.Clamp(Mathf.RoundToInt(v),2,36)));
                 Item("Array in a row",()=>{Settings.array_mode="linear";Apply("array");});Item("Spacing · "+Mm(Settings.spacing_mm)+" · "+(Settings.axis=="x"?"left-right":Settings.axis=="y"?"front-back":"up"),
                     ()=>Number("Row spacing (centre to centre)",Settings.spacing_mm,"mm",v=>{Settings.spacing_mm=v;Settings.axis=Settings.axis=="x"?"y":Settings.axis=="y"?"z":"x";}));
@@ -144,10 +164,127 @@ namespace ParametricVR.UI
             }
         }
         void Update(){if(_content!=null&&_content.activeSelf&&_unitRevision!=DisplayUnits.Revision)ShowPage(_tab);if(_status!=null&&_content.activeSelf)_status.text=Busy?"Building exact CAD…\nThe current design is retained until success.":_tab=="Holes"?(Placing!=null?"Trigger on a face to place the "+Noun(Placing)+".\nSnaps to face centre lines and 0.5 mm.":"Drill / slot / pin, then trigger on a face. Depth 0 = through.\nAll positions and sizes stay editable as part values."):_tab=="Symmetry"?"Planes use part-local axes. Linked symmetry regenerates\nfrom source dimensions; disabling removes the reflection.":_tab=="Curves"?"Thread uses diameter / pitch / length, no ISO fit class.\nCurve and feature values remain editable on the result.":"Edge scope: vertical, top, bottom or all.\nTaper follows local height; geometry may limit the angle.";}
-        public void Apply(string operation){if(!Busy){LastSucceeded=false;LastError=null;StartCoroutine(ApplyRoutine(operation));}}
+        public void Apply(string operation)
+        {
+            if(Busy)return;
+            if(ClayApply(ParametricModel.Selected,operation)){_facePoint=_faceNormal=null;_facesP=_facesN=null;_openOverride=null;_pickedEdges=null;_groove=null;return;}
+            LastSucceeded=false;LastError=null;StartCoroutine(ApplyRoutine(operation));
+        }
+        System.Collections.Generic.List<float[]> _pickedEdges;float _pickedSize;
+        /// <summary>False until the user types a radius: rounds and bevels then use a size that shows on the part (a tenth of its
+        /// smallest side) rather than 1 mm.</summary>
+        bool _radiusSet;
+        /// <summary>Round ("fillet") or bevel ("chamfer") the edges picked on the selected part (<see cref="FeaturePick"/>), given
+        /// as one point on each edge in part-local metres; the backend takes the exact edge nearest each point.</summary>
+        public void ApplyToEdges(string operation,System.Collections.Generic.IEnumerable<Vector3> localPoints,float sizeMm)
+        {
+            if(Busy){AppStatus.Set("Wait for the current CAD rebuild");return;}
+            // glTF import maps CAD (x,y,z) to Unity part-local (-x,z,-y); CAD mm to 0.01 mm.
+            _pickedEdges=new System.Collections.Generic.List<float[]>();
+            foreach(var p in localPoints)_pickedEdges.Add(new[]{Mathf.Round(-p.x*1e5f)/100f,Mathf.Round(-p.z*1e5f)/100f,Mathf.Round(p.y*1e5f)/100f});
+            _pickedSize=sizeMm;int n=_pickedEdges.Count;
+            AppStatus.Set((operation=="fillet"?"Rounding ":"Beveling ")+n+(n==1?" edge":" edges")+" at "+UnitsUtil.Format(sizeMm,"mm")+"…");
+            Apply(operation);
+        }
+        float[] _groove; // width, depth (mm) of the next groove
+        float[] _facePoint,_faceNormal;float _faceValue; // the next whole-face operation
+        // Every picked face for the next operation (CAD mm and directions): Round / Bevel / Pull use them all, Hollow leaves them
+        // open. _openOverride: Hollow's open_face for the next shell ("picked" or "none"); null uses the panel's setting.
+        System.Collections.Generic.List<float[]> _facesP,_facesN;string _openOverride;
+        float[] CadMm(Vector3 local)=>new[]{Mathf.Round(-local.x*1e5f)/100f,Mathf.Round(-local.z*1e5f)/100f,Mathf.Round(local.y*1e5f)/100f};
+        float[] CadDir(Vector3 local){var n=local.normalized;return new[]{Round(-n.x),Round(-n.z),Round(n.y)};}
+        /// <summary>Several picked faces at once (part-local points and normals): "fillet" / "chamfer" round or bevel the edges of
+        /// them all, "pull" moves them all by value mm.</summary>
+        public void ApplyToFaces(string operation,System.Collections.Generic.IList<Vector3> locals,System.Collections.Generic.IList<Vector3> normals,float value)
+        {
+            if(Busy){AppStatus.Set("Wait for the current CAD rebuild");return;}
+            if(locals==null||normals==null||locals.Count==0||locals.Count!=normals.Count){AppStatus.Set("Click a face of the part first");return;}
+            _facesP=new System.Collections.Generic.List<float[]>();_facesN=new System.Collections.Generic.List<float[]>();
+            for(int i=0;i<locals.Count;i++){_facesP.Add(CadMm(locals[i]));_facesN.Add(CadDir(normals[i]));}
+            ApplyToFace(operation,locals[0],normals[0],value);
+            if(locals.Count>1)AppStatus.Set((operation=="pull"?"Moving ":operation=="fillet"?"Rounding the edges of ":"Beveling the edges of ")+locals.Count+" faces…");
+        }
+        /// <summary>Hollow a part to a wall (SOLIDWORKS / Fusion Shell): the given faces (part-local points and normals) are left
+        /// open, none for a sealed hollow. A clay part hollows its clay instead.</summary>
+        public void Hollow(ParametricModel model,float thicknessMm,System.Collections.Generic.IList<Vector3> locals,System.Collections.Generic.IList<Vector3> normals)
+        {
+            if(Busy){AppStatus.Set("Wait for the current CAD rebuild");return;}
+            if(model==null)return;if(model!=ParametricModel.Selected)model.Select();
+            int n=locals!=null&&normals!=null?Mathf.Min(locals.Count,normals.Count):0;
+            var clay=Sculpt.SculptBody.Of(model);
+            if(clay!=null){LastError=null;LastSucceeded=clay.AddHollow(thicknessMm*.001f,locals,normals);return;}
+            Settings.thickness_mm=thicknessMm;_openOverride=n>0?"picked":"none";
+            _facesP=new System.Collections.Generic.List<float[]>();_facesN=new System.Collections.Generic.List<float[]>();
+            for(int i=0;i<n;i++){_facesP.Add(CadMm(locals[i]));_facesN.Add(CadDir(normals[i]));}
+            AppStatus.Set("Hollowing "+model.DisplayName+" to a "+UnitsUtil.Format(thicknessMm,"mm")+" wall"+(n==0?", sealed…":" with "+n+(n==1?" open face…":" open faces…")));
+            Apply("shell");
+        }
+        /// <summary>The Shape page's Hollow: the faces picked on the selected part stay open, else the panel's open face.</summary>
+        void HollowFromPanel()
+        {
+            var model=ParametricModel.Selected;if(model==null){AppStatus.Set("Select the part to hollow first");return;}
+            if(FeaturePick.FaceCount>0&&ReferenceEquals(FeaturePick.Model,model))
+            {
+                var points=new System.Collections.Generic.List<Vector3>(FeaturePick.FacePoints);var normals=new System.Collections.Generic.List<Vector3>(FeaturePick.FaceNormals);
+                FeaturePick.ClearPicks();Hollow(model,Settings.thickness_mm,points,normals);
+            }
+            else Apply("shell");
+        }
+        /// <summary>Clay parts take the exact clay features (Hollow, Mirror) here; other CAD operations need a CAD part.</summary>
+        bool ClayApply(ParametricModel model,string operation)
+        {
+            var clay=Sculpt.SculptBody.Of(model);if(clay==null)return false;
+            var mesh=model.GeometryMesh();var b=mesh!=null?mesh.bounds:new Bounds();LastError=null;
+            if(operation=="shell")
+            {
+                var points=new System.Collections.Generic.List<Vector3>();var normals=new System.Collections.Generic.List<Vector3>();
+                if(Settings.open_face=="top"){points.Add(new Vector3(b.center.x,b.max.y,b.center.z));normals.Add(Vector3.up);}
+                else if(Settings.open_face=="bottom"){points.Add(new Vector3(b.center.x,b.min.y,b.center.z));normals.Add(Vector3.down);}
+                LastSucceeded=clay.AddHollow(Settings.thickness_mm*.001f,points,normals);return true;
+            }
+            if(operation=="mirror")
+            {
+                var n=Settings.plane=="XY"?Vector3.forward:Settings.plane=="XZ"?Vector3.up:Vector3.right;if(Settings.keep_side=="negative")n=-n;
+                clay.AddMirror(clay.Data.mirrorCentre,n);LastSucceeded=true;return true;
+            }
+            LastSucceeded=false;LastError="clay";
+            AppStatus.Set(model.DisplayName+" is clay · soften edges with Sculpt's Smooth; exact Hole, Pin, sketched Extrude / Cut, Hollow and Mirror work on clay");
+            return true;
+        }
+        /// <summary>A whole picked face (part-local point and normal): "fillet" / "chamfer" round or bevel every edge of it (value =
+        /// size, mm), "pull" moves the face out (+) or in (-) by value mm. All stay editable; the bar's - value + row changes them.</summary>
+        public void ApplyToFace(string operation,Vector3 local,Vector3 localNormal,float value)
+        {
+            if(Busy){AppStatus.Set("Wait for the current CAD rebuild");return;}
+            var n=localNormal.normalized;
+            // glTF import maps CAD (x,y,z) to Unity part-local (-x,z,-y); CAD mm to 0.01 mm.
+            _facePoint=new[]{Mathf.Round(-local.x*1e5f)/100f,Mathf.Round(-local.z*1e5f)/100f,Mathf.Round(local.y*1e5f)/100f};
+            _faceNormal=new[]{Round(-n.x),Round(-n.z),Round(n.y)};_faceValue=value;
+            AppStatus.Set(operation=="pull"?(value>0?"Pulling the face out ":"Pushing the face in ")+UnitsUtil.Format(Mathf.Abs(value),"mm")+"…"
+                :(operation=="fillet"?"Rounding":"Beveling")+" the face's edges at "+UnitsUtil.Format(value,"mm")+"…");
+            Apply(operation);
+        }
+        /// <summary>A ring groove round the round face through a world point (a picked face): width and depth in mm. Both stay
+        /// editable, and the selection bar's - value + row changes the depth.</summary>
+        public void GrooveAt(ParametricModel model,Vector3 worldPoint,Vector3 worldNormal,float widthMm,float depthMm)
+        {
+            if(Busy){AppStatus.Set("Wait for the current CAD rebuild");return;}
+            if(model==null)return;if(model!=ParametricModel.Selected)model.Select();
+            var lp=model.transform.InverseTransformPoint(worldPoint);var ln=model.transform.InverseTransformDirection(worldNormal).normalized;
+            float Snap(float metres)=>Mathf.Round(metres*2000f)/2;
+            // glTF import maps CAD (x,y,z) to Unity (-x,z,-y); invert it for the CAD frame.
+            Settings.point_mm=new[]{Snap(-lp.x),Snap(-lp.z),Snap(lp.y)};Settings.normal=new[]{Round(-ln.x),Round(-ln.z),Round(ln.y)};
+            _groove=new[]{widthMm,depthMm};
+            AppStatus.Set("Cutting a groove "+UnitsUtil.Format(widthMm,"mm")+" wide, "+UnitsUtil.Format(depthMm,"mm")+" deep…");
+            Apply("groove");
+        }
         IEnumerator ApplyRoutine(string operation)
         {
+            var picked=_pickedEdges;float pickedSize=_pickedSize;_pickedEdges=null;var groove=_groove;_groove=null;
+            var facePoint=_facePoint;var faceNormal=_faceNormal;float faceValue=_faceValue;_facePoint=_faceNormal=null;bool faceEdges=facePoint!=null&&operation!="pull";
+            var facesP=_facesP;var facesN=_facesN;_facesP=_facesN=null;string openOverride=_openOverride;_openOverride=null;
             var model=ParametricModel.Selected;if(model==null){AppStatus.Set("Select an editable part first");yield break;}
+            float edgeRadius=picked!=null?pickedSize:faceEdges?faceValue:_radiusSet?Settings.radius_mm:FeaturePick.DefaultSizeMm(model);
             if(AssemblySystem.IsSimulating||model.IsLocked){AppStatus.Set("Pause physics and unlock the part first");yield break;}
             if(!model.IsCurrent){AppStatus.Set("Wait for the current CAD rebuild");yield break;}
             Busy=true;LastSucceeded=false;LastError=null;int revision=model.Revision;
@@ -173,16 +310,22 @@ namespace ParametricVR.UI
             if(Settings.plane=="XY"||Settings.plane=="YZ"){settings.offset_mm=-settings.offset_mm;settings.keep_side=Settings.keep_side=="negative"?"positive":"negative";}
             ModelResponse result=null;
             bool placed=IsPlaced(operation);
-            yield return ServiceClient.Call<ModelResponse>("POST","/cad/models/"+model.RemoteId+"/operations",new {operation=settings.operation,plane=settings.plane,offset_mm=settings.offset_mm,linked=settings.linked,keep_side=settings.keep_side,edges=settings.edges,radius_mm=settings.radius_mm,angle_deg=settings.angle_deg,
+            yield return ServiceClient.Call<ModelResponse>("POST","/cad/models/"+model.RemoteId+"/operations",new {operation=settings.operation,plane=settings.plane,offset_mm=settings.offset_mm,linked=settings.linked,keep_side=settings.keep_side,edges=picked!=null?"picked":faceEdges?"face":settings.edges,edge_points_mm=picked,radius_mm=edgeRadius,angle_deg=settings.angle_deg,
                 diameter_mm=placed?settings.hole_diameter_mm:settings.diameter_mm,pitch_mm=settings.pitch_mm,length_mm=placed?settings.slot_length_mm:settings.length_mm,@internal=settings.internalThread,left_hand=settings.left_hand,
-                point_mm=settings.point_mm,normal=settings.normal,depth_mm=settings.depth_mm,width_mm=settings.width_mm,height_mm=settings.height_mm,rounded=settings.rounded,count=operation=="array"?settings.array_count:settings.count,pattern_radius_mm=settings.pattern_radius_mm,clock_deg=settings.clock_deg,
+                point_mm=facePoint??settings.point_mm,normal=faceNormal??settings.normal,distance_mm=operation=="pull"?faceValue:2f,hole_type=settings.hole_type,head_diameter_mm=settings.head_diameter_mm,head_depth_mm=settings.head_depth_mm,depth_mm=groove!=null?groove[1]:settings.depth_mm,width_mm=groove!=null?groove[0]:settings.width_mm,height_mm=settings.height_mm,rounded=settings.rounded,count=operation=="array"?settings.array_count:settings.count,pattern_radius_mm=settings.pattern_radius_mm,clock_deg=settings.clock_deg,
                 repeat=placed?settings.repeat:1,mirror_axes=placed?settings.mirror_axes:"none",center_mm=settings.center_mm,
-                thickness_mm=settings.thickness_mm,open_face=settings.open_face,array_mode=settings.array_mode,axis=settings.axis,spacing_mm=settings.spacing_mm,array_angle_deg=settings.array_angle_deg},r=>result=r,e=>LastError=e,180);
+                thickness_mm=settings.thickness_mm,open_face=openOverride??settings.open_face,face_points_mm=facesP,face_normals=facesN,array_mode=settings.array_mode,axis=settings.axis,spacing_mm=settings.spacing_mm,array_angle_deg=settings.array_angle_deg},r=>result=r,e=>LastError=e,180);
             if(result!=null&&model!=null&&model.Revision==revision)
             {
                 if(operation=="mirror"&&!settings.linked){ParametricModel copy=null;yield return BackendClient.Instance.SpawnRemoteModel(result,created=>copy=created);if(copy!=null&&model!=null)copy.transform.SetPositionAndRotation(model.transform.position,model.transform.rotation);}
                 else yield return BackendClient.Instance.ReplaceLocalWithCad(model,result,revision);
                 LastSucceeded=ParametricModel.Selected!=null&&ParametricModel.Selected.RemoteId==result.model_id;
+                // The bar's second row then edits the new round / bevel size (- value +).
+                if(LastSucceeded&&(operation=="fillet"||operation=="chamfer"||operation=="groove"||operation=="pull"||operation=="shell"))SelectionBar.NoteNewestEdgeFeature(ParametricModel.Selected);
+                if(LastSucceeded&&operation=="shell")AppStatus.Set("Hollowed to "+UnitsUtil.Format(settings.thickness_mm,"mm")+" walls"+(facesP!=null&&facesP.Count>0?", "+facesP.Count+(facesP.Count==1?" face open":" faces open"):openOverride=="none"?", sealed":"")+" · - and + on the bar change the wall");
+                if(LastSucceeded&&facePoint!=null)AppStatus.Set(operation=="pull"?"Face moved · - and + on the bar change the distance":(operation=="fillet"?"Rounded":"Beveled")+" the face's edges · - and + on the bar change the size");
+                if(LastSucceeded&&groove!=null)AppStatus.Set("Groove cut · - and + on the bar change its depth; History has its width");
+                if(LastSucceeded&&picked!=null)AppStatus.Set((operation=="fillet"?"Rounded ":"Beveled ")+picked.Count+(picked.Count==1?" edge":" edges")+" · - and + on the bar change the size");
             }
             Busy=false;
         }

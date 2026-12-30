@@ -14,12 +14,15 @@ router = APIRouter(prefix="/cad", tags=["CAD features"])
 
 class OperationRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
-    operation: Literal["mirror", "fillet", "chamfer", "taper", "thread", "hole", "pocket", "boss", "profile", "sweep", "shell", "array"]
+    operation: Literal["mirror", "fillet", "chamfer", "taper", "thread", "hole", "pocket", "boss", "profile", "sweep", "shell", "array", "groove", "pull", "scale"]
     plane: Literal["XY", "XZ", "YZ"] = "YZ"
     offset_mm: float = Field(0, ge=-1000, le=1000)
     linked: bool = False
     keep_side: Literal["negative", "positive"] = "negative"
-    edges: Literal["all", "vertical", "top", "bottom"] = "vertical"
+    # "face": every edge of the face at point_mm (with its outward normal) that meets another face at an angle.
+    edges: Literal["all", "vertical", "top", "bottom", "picked", "face"] = "vertical"
+    # edges="picked": points (part CAD frame, mm) where the user pointed at edges; each rounds the edge nearest it.
+    edge_points_mm: list[tuple[float, float, float]] = Field(default_factory=list, max_length=64)
     radius_mm: float = Field(1, ge=.05, le=50)
     angle_deg: float = Field(3, ge=-30, le=30)
     diameter_mm: float = Field(8, ge=.5, le=500)
@@ -36,6 +39,15 @@ class OperationRequest(BaseModel):
     width_mm: float = Field(4, ge=.2, le=500)
     height_mm: float = Field(5, ge=.2, le=500)
     rounded: bool = True
+    # Hole Wizard style: a plain hole, or a counterbore / countersink for a screw head (0 = sized from the hole: 2 x its
+    # diameter, counterbore as deep as the hole is wide).
+    hole_type: Literal["simple", "counterbore", "countersink"] = "simple"
+    head_diameter_mm: float = Field(0, ge=0, le=500)
+    head_depth_mm: float = Field(0, ge=0, le=500)
+    # Pull: move the flat face at point_mm out (+, adds material) or in (-, removes it).
+    distance_mm: float = Field(2, ge=-500, le=500)
+    # Scale: the whole part in proportion about its base centre (HSET-39), as a percentage of its size before the feature.
+    percent: float = Field(100, ge=1, le=10000)
     count: int = Field(1, ge=1, le=36)
     clock_deg: float = Field(0, ge=-360, le=360)
     pattern_radius_mm: float = Field(0, ge=0, le=500)
@@ -55,13 +67,22 @@ class OperationRequest(BaseModel):
     sides: int = Field(6, ge=3, le=24)
     corner_mm: float = Field(0, ge=0, le=100)
     extrude_mm: float = Field(5, ge=-1000, le=1000)
+    # Through all (owner, 2026-12-14: "for cuts, I should be able to set through all instead of a fixed distance"):
+    # a cut goes through everything on its side of the plane, recomputed on every rebuild.
+    through: bool = False
     points_mm: list[tuple[float, float]] = Field(default_factory=list, max_length=400)
     # Sweep (operation "sweep"): a circle of diameter_mm, or a width_mm x height_mm rectangle
     # when profile is "rectangle", along the hand-drawn path_mm (part frame, mm).
     path_mm: list[tuple[float, float, float]] = Field(default_factory=list, max_length=400)
     # Shell: wall thickness and which face is left open (none / top / bottom).
     thickness_mm: float = Field(2, ge=.2, le=100)
-    open_face: Literal["none", "top", "bottom"] = "top"
+    open_face: Literal["none", "top", "bottom", "picked"] = "top"
+    # Several picked faces (part-local mm and outward normals): Hollow's open faces, and the faces whose
+    # edges Round / Bevel (edges "face") or that Pull moves. Empty: the single point_mm / normal.
+    face_points_mm: list[list[float]] = []
+    face_normals: list[list[float]] = []
+    # Profile: True keeps a sketch pulled out of the face a cut (it removes what it reaches beyond the face).
+    cut: bool = False
     # Array of the whole part: a row (count copies spacing_mm apart along axis) or a circle of
     # count copies around the vertical axis through center_mm over angle_deg (360 = full circle).
     array_mode: Literal["linear", "circular"] = "linear"
@@ -135,7 +156,10 @@ def execute(name, code):
     try:
         result = run_model_code(code, None)
     except (ExecutionError, TimeoutExpired) as exc:
-        raise HTTPException(422, "CAD feature failed; original part retained. Check dimensions, edge scope and geometric validity.") from exc
+        # The feature code raises ValueError with a sentence meant for the user ("try a smaller size"); pass the last one on.
+        reasons = [line[len("ValueError: "):].strip() for line in str(exc).splitlines() if line.startswith("ValueError: ")]
+        reason = (" " + reasons[-1][:200]) if reasons else " Check dimensions, edge scope and geometric validity."
+        raise HTTPException(422, "CAD feature failed; original part retained." + reason) from exc
     model_id = store.save(name, code, result.params)
     return ModelResponse(model_id=model_id, name=name, parameters=[ParameterDef(**p) for p in result.params], glb_b64=base64.b64encode(result.glb).decode())
 
@@ -175,9 +199,36 @@ def apply(model_id: str, req: OperationRequest):
         raise HTTPException(422, "Thread needs a 2-100 mm diameter and 1-200 mm length")
     # Placed features carry their type in the parameter names (op3_hole_x...)
     # so the runtime can find pins and bores for mates without the source.
-    prefix = f"op{n}_{req.operation}_" if req.operation in PLACED + SKETCHED + ("shell", "array") else f"op{n}_"
-    definitions = [parameter(prefix+"enabled", 1, "count", 0, 1, req.operation.capitalize()+" enabled")]
+    prefix = f"op{n}_{req.operation}_" if req.operation in PLACED + SKETCHED + ("shell", "array", "groove", "pull", "scale") else f"op{n}_"
+    definitions = [parameter(prefix+"enabled", 1, "count", 0, 1, ("Hollow" if req.operation == "shell" else req.operation.capitalize())+" enabled")]
     settings = dict(plane=req.plane, linked=req.linked,keep_side=req.keep_side, edges=req.edges, internal=req.internal, left_hand=req.left_hand, rounded=req.rounded)
+    if req.operation in ("fillet", "chamfer") and req.edges == "picked":
+        if not req.edge_points_mm:
+            raise HTTPException(422, "Point at one or more edges first")
+        settings |= dict(edge_points=[tuple(round(c, 2) for c in point) for point in req.edge_points_mm])
+    if req.operation in ("fillet", "chamfer", "pull") and (req.edges == "face" or req.operation == "pull"):
+        nx, ny, nz = req.normal
+        if (nx*nx+ny*ny+nz*nz) ** .5 < 1e-6:
+            raise HTTPException(422, "Face direction is zero; pick the face again")
+    if len(req.face_points_mm) != len(req.face_normals) or any(len(v) != 3 for v in req.face_points_mm + req.face_normals):
+        raise HTTPException(422, "Each picked face needs a point and a direction")
+    picks = [(tuple(round(c, 2) for c in p), tuple(round(c, 4) for c in n)) for p, n in zip(req.face_points_mm, req.face_normals)]
+    if any(sum(c * c for c in n) ** .5 < 1e-6 for _, n in picks):
+        raise HTTPException(422, "A picked face's direction is zero; pick it again")
+    if req.operation in ("fillet", "chamfer") and req.edges == "face":
+        settings |= dict(face=tuple(round(c, 2) for c in req.point_mm), face_normal=tuple(round(c, 4) for c in req.normal))
+        if picks:
+            settings |= dict(faces=picks)
+    if req.operation == "pull" and len(picks) > 1:
+        settings |= dict(more_faces=picks[1:])
+    if req.operation == "shell" and req.open_face == "picked":
+        if not picks:
+            raise HTTPException(422, "Pick the faces to leave open first")
+        settings |= dict(openings=picks)
+    if req.operation == "profile" and req.cut and req.extrude_mm > 0:
+        settings |= dict(cut_out=True)
+    if req.operation == "pull" and abs(req.distance_mm) < .01:
+        raise HTTPException(422, "Pull the face by more than zero")
     if req.operation == "profile":
         if req.profile == "freehand" and len(req.points_mm) < 3:
             raise HTTPException(422, "A freehand profile needs at least three points")
@@ -187,6 +238,8 @@ def apply(model_id: str, req: OperationRequest):
             raise HTTPException(422, "Draw a path of at least two points")
         settings |= dict(profile="rectangle" if req.profile == "rectangle" else "circle",
                          path=[tuple(round(c, 2) for c in point) for point in req.path_mm])
+    if req.operation == "groove" and req.depth_mm <= 0:
+        raise HTTPException(422, "Give the groove a depth above zero")
     if req.operation in PLACED:
         nx, ny, nz = req.normal
         if (nx*nx+ny*ny+nz*nz) ** .5 < 1e-6:
@@ -201,17 +254,29 @@ def apply(model_id: str, req: OperationRequest):
               "chamfer": [("radius", req.radius_mm, "mm", .05, 50)],
               "taper": [("angle", req.angle_deg, "deg", -30, 30)],
               "thread": [("diameter", req.diameter_mm, "mm", 2, 100), ("pitch", req.pitch_mm, "mm", .25, 10), ("length", req.length_mm, "mm", 1, 200)],
-              "hole": [("diameter", req.diameter_mm, "mm", .5, 500), ("depth", req.depth_mm, "mm", 0, 1000)],
+              "hole": [("diameter", req.diameter_mm, "mm", .5, 500), ("depth", req.depth_mm, "mm", 0, 1000)] + (
+                  [] if req.hole_type == "simple" else
+                  [("type", 1 if req.hole_type == "counterbore" else 2, "count", 1, 2),
+                   ("head_diameter", req.head_diameter_mm or round(req.diameter_mm * 4) / 2, "mm", .5, 500),
+                   ("head_depth", req.head_depth_mm or req.diameter_mm, "mm", 0, 500)]),
+              "pull": [("distance", req.distance_mm, "mm", -500, 500)] +
+                      [(axis, req.point_mm[i], "mm", -1000, 1000) for i, axis in enumerate("xyz")] +
+                      [(name, round(value, 4), "count", -1, 1) for name, value in zip(("nx", "ny", "nz"), req.normal)],
               "pocket": [("length", req.length_mm, "mm", .2, 500), ("width", req.width_mm, "mm", .2, 500), ("depth", req.depth_mm, "mm", 0, 1000)],
               "boss": [("diameter", req.diameter_mm, "mm", .5, 500), ("height", req.height_mm, "mm", .2, 500)],
-              "profile": [("extrude", req.extrude_mm, "mm", -1000, 1000)] + {
+              # Ring groove round the round face through the picked point (x, y, z with its normal).
+              "groove": [("width", req.width_mm, "mm", .2, 500), ("depth", req.depth_mm, "mm", .05, 500)] +
+                        [(axis, req.point_mm[i], "mm", -1000, 1000) for i, axis in enumerate("xyz")] +
+                        [(name, round(value, 4), "count", -1, 1) for name, value in zip(("nx", "ny", "nz"), req.normal)],
+              "profile": [("extrude", req.extrude_mm, "mm", -1000, 1000), ("through", 1 if req.through else 0, "count", 0, 1)] + {
                   "circle": [("diameter", req.diameter_mm, "mm", .5, 500)],
                   "rectangle": [("width", req.width_mm, "mm", .2, 500), ("length", req.length_mm, "mm", .2, 500), ("corner", req.corner_mm, "mm", 0, 100)],
                   "polygon": [("diameter", req.diameter_mm, "mm", .5, 500), ("sides", req.sides, "count", 3, 24)],
                   "freehand": []}[req.profile],
               "sweep": [("width", req.width_mm, "mm", .5, 200), ("height", req.height_mm, "mm", .5, 200)] if req.profile == "rectangle"
                        else [("diameter", req.diameter_mm, "mm", .5, 200)],
-              "shell": [("thickness", req.thickness_mm, "mm", .2, 100), ("open", {"none": 0, "top": 1, "bottom": 2}[req.open_face], "count", 0, 2)],
+              "scale": [("percent", round(req.percent, 3), "%", 1, 10000)],
+              "shell": [("thickness", req.thickness_mm, "mm", .2, 100), ("open", {"none": 0, "top": 1, "bottom": 2, "picked": 3}[req.open_face], "count", 0, 3)],
               "array": [("count", req.count, "count", 1, 36), ("mode", 0 if req.array_mode == "linear" else 1, "count", 0, 1),
                         ("axis", "xyz".index(req.axis), "count", 0, 2), ("spacing", req.spacing_mm, "mm", -2000, 2000),
                         ("angle", req.array_angle_deg, "deg", -360, 360), ("cx", req.center_mm[0], "mm", -1000, 1000), ("cy", req.center_mm[1], "mm", -1000, 1000)]}[req.operation]
@@ -225,11 +290,15 @@ def apply(model_id: str, req: OperationRequest):
             [(name, round(value, 4), "count", -1, 1) for name, value in zip(("nx", "ny", "nz", "xx", "xy", "xz"), (*req.normal, *req.x_dir))]
     labels = {"nx": "direction X", "ny": "direction Y", "nz": "direction Z", "count": "pattern count", "pattern_radius": "pattern radius", "angle": "clock angle",
               "repeat": "copies around centre", "mirror": "mirror (0 none, 1 X, 2 Y, 3 both)", "cx": "centre X", "cy": "centre Y"}
-    labels |= {"open": "open face (0 none, 1 top, 2 bottom)", "mode": "pattern (0 row, 1 circle)", "axis": "row axis (0 X, 1 Y, 2 Z)", "spacing": "spacing"}
+    labels |= {"through": "through all (1 yes, 0 no)"}
+    labels |= {"type": "type (1 counterbore, 2 countersink)", "head_diameter": "head diameter", "head_depth": "counterbore depth"}
+    labels |= {"open": "open faces (0 sealed, 1 top, 2 bottom, 3 picked)", "thickness": "wall thickness", "mode": "pattern (0 row, 1 circle)", "axis": "row axis (0 X, 1 Y, 2 Z)", "spacing": "spacing"}
     labels |= {"extrude": "depth (+ out, - cut)", "corner": "corner radius", "xx": "x direction X", "xy": "x direction Y", "xz": "x direction Z"}
     for field, value, unit, lo, hi in fields:
-        title = "Sketch" if req.operation == "profile" else req.operation.capitalize()
-        label = (title+" "+labels.get(field, field.replace("_", " "))) if req.operation in PLACED + SKETCHED + ("shell", "array") else None
+        title = {"profile": "Sketch", "shell": "Hollow"}.get(req.operation, req.operation.capitalize())
+        label = (title+" "+labels.get(field, field.replace("_", " "))) if req.operation in PLACED + SKETCHED + ("shell", "array", "groove", "pull", "scale") else None
+        if field == "radius" and req.operation in ("fillet", "chamfer"):
+            label = "Round radius" if req.operation == "fillet" else "Bevel size"
         definitions.append(parameter(prefix+field, value, unit, lo, hi, label))
     # Sweep sizes go to the runtime's own names (a circle's wire diameter, a rectangle's sides).
     rename = {"diameter": "wire_diameter", "width": "profile_width", "height": "profile_height"} if req.operation == "sweep" else {}

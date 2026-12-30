@@ -118,8 +118,12 @@ namespace ParametricVR.Net
         /// (succeeded, retryable): connection and 5xx failures are retryable; 4xx
         /// (invalid dimensions, unknown model) are not.
         /// </summary>
+        /// <summary>Set when the last regeneration was refused because the part's code cannot build those values (422):
+        /// the reason, else null.</summary>
+        public string LastUnbuildable { get; private set; }
         public IEnumerator RegenerateModel(ParametricModel model, int revision, Action<bool, bool> done = null)
         {
+            LastUnbuildable = null;
             var values = new StringBuilder("{");
             bool first = true;
             foreach (var p in model.Params.parameters)
@@ -138,6 +142,7 @@ namespace ParametricVR.Net
             if (req.result != UnityWebRequest.Result.Success)
             {
                 bool retryable = req.result == UnityWebRequest.Result.ConnectionError || req.responseCode >= 500;
+                if (req.responseCode == 422) { string reason = ReadError(req); int open = reason.LastIndexOf('('); LastUnbuildable = open >= 0 ? reason.Substring(open + 1).TrimEnd(')') : reason; }
                 AppStatus.Set($"{model.DisplayName} not rebuilt: {ReadError(req)}" + (retryable ? " — retrying" : ""));
                 done?.Invoke(false, retryable);
                 yield break;
@@ -193,7 +198,7 @@ namespace ParametricVR.Net
 
             if (req.result != UnityWebRequest.Result.Success)
             {
-                AppStatus.Set($"Transcribe failed: {req.error}");
+                AppStatus.Set("Speech not understood: "+ReadError(req));
                 yield break;
             }
             var resp = JsonUtility.FromJson<TranscribeResponse>(req.downloadHandler.text);

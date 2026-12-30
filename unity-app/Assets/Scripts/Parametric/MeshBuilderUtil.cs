@@ -65,6 +65,38 @@ namespace ParametricVR.Parametric
         /// Either polygon winding is accepted; surface normals face outward.
         /// Caps are triangulated with a simple fan (convex polygons only).
         /// </summary>
+        /// <summary>A convex solid from its flat faces (any winding, each a convex polygon): flat-shaded, every face turned to
+        /// face away from the solid's centre.</summary>
+        public static Mesh ConvexFaces(IReadOnlyList<Vector3[]> faces, string name)
+        {
+            var centre = Vector3.zero; int count = 0;
+            foreach (var f in faces) foreach (var q in f) { centre += q; count++; }
+            centre /= Mathf.Max(1, count);
+            var verts = new List<Vector3>(); var normals = new List<Vector3>(); var tris = new List<int>();
+            foreach (var f in faces)
+            {
+                var mid = Vector3.zero; foreach (var q in f) mid += q; mid /= f.Length;
+                var normal = Vector3.Cross(f[1] - f[0], f[2] - f[0]).normalized;
+                bool flip = Vector3.Dot(normal, mid - centre) < 0; if (flip) normal = -normal;
+                int start = verts.Count;
+                foreach (var q in f) { verts.Add(q); normals.Add(normal); }
+                for (int k = 1; k + 1 < f.Length; k++)
+                {
+                    tris.Add(start);
+                    if (flip) { tris.Add(start + k + 1); tris.Add(start + k); } else { tris.Add(start + k); tris.Add(start + k + 1); }
+                }
+            }
+            var mesh = new Mesh { name = name };
+            mesh.SetVertices(verts); mesh.SetNormals(normals); mesh.SetTriangles(tris, 0); mesh.RecalculateBounds();
+            return mesh;
+        }
+        /// <summary>Add triangle (a, b, c), reversed if needed so its face (Unity: cross of the first two edges) points along out.</summary>
+        public static void AddOutward(List<int> tris, IReadOnlyList<Vector3> v, int a, int b, int c, Vector3 outward)
+        {
+            if (Vector3.Dot(Vector3.Cross(v[b] - v[a], v[c] - v[a]), outward) >= 0) { tris.Add(a); tris.Add(b); tris.Add(c); }
+            else { tris.Add(a); tris.Add(c); tris.Add(b); }
+        }
+
         public static Mesh ExtrudeConvex(IReadOnlyList<Vector2> polygon, float height)
         {
             int n = polygon.Count;

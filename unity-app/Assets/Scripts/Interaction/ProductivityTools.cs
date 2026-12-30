@@ -17,8 +17,14 @@ namespace ParametricVR.Interaction
     /// </summary>
     public static class Versions
     {
-        public const int Keep=20;
-        static string Folder=>Path.Combine(Application.persistentDataPath,"versions");
+        public const int KeepCount=20;
+        // Owner, 2026-12-14: "I like that there's a version button, but it's unclear how that could work." Versions now
+        // belong to the open project (projects/<name>.versions on the headset); with no project open they are the
+        // unsaved work's. A version is a dated copy of the parts (and AI chat) with an optional note; restore one, or
+        // make a new project from it.
+        static string Folder=>FolderFor(Projects.Current);
+        static string FolderFor(string project)=>string.IsNullOrEmpty(project)?Path.Combine(Application.persistentDataPath,"versions"):Path.Combine(Projects.Folder,Projects.Clean(project)+".versions");
+        public static string Owner=>string.IsNullOrEmpty(Projects.Current)?"unsaved work":"“"+Projects.Current+"”";
         public static string AutosavePath=>Path.Combine(Application.persistentDataPath,"autosave.json");
         public struct Entry{public string path,label;public DateTime time;}
 
@@ -28,11 +34,24 @@ namespace ParametricVR.Interaction
             {
                 Directory.CreateDirectory(Folder);var time=DateTime.Now;
                 string name="v"+time.ToString("yyyyMMdd-HHmmss")+(string.IsNullOrEmpty(label)?"":"_"+Clean(label))+".json";
-                File.WriteAllText(Path.Combine(Folder,name),JsonUtility.ToJson(WorkspaceState.Capture()));
-                foreach(var old in List().Skip(Keep))File.Delete(old.path);
+                var snapshot=WorkspaceState.Capture();snapshot.project=Projects.Current;snapshot.chat=Projects.CaptureChat?.Invoke()??new ChatSnapshot();
+                File.WriteAllText(Path.Combine(Folder,name),JsonUtility.ToJson(snapshot));
+                foreach(var old in List().Skip(KeepCount))File.Delete(old.path);
                 AppStatus.Set("Version saved · "+time.ToString("HH:mm")+(string.IsNullOrEmpty(label)?"":" · "+label));
             }
             catch(Exception e){AppStatus.Set("Version not saved: "+e.Message);}
+        }
+        /// <summary>Keeps a copy of a project file among that project's versions (a headset copy about to be replaced).</summary>
+        public static void Keep(string project,string sourcePath,string label)
+        {
+            try{var folder=FolderFor(project);Directory.CreateDirectory(folder);File.Copy(sourcePath,Path.Combine(folder,"v"+DateTime.Now.ToString("yyyyMMdd-HHmmss")+"_"+Clean(label)+".json"),true);}
+            catch(Exception e){Debug.LogWarning("Version copy failed: "+e.Message);}
+        }
+        /// <summary>Restores a version, then asks for a name and saves it as a new project (the original project stays).</summary>
+        public static void NewProjectFrom(Entry version)
+        {
+            string from=Projects.Current;Restore(version.path);
+            ParametricVR.UI.SpatialKeyboard.Open("New project name",(string.IsNullOrEmpty(from)?"Project":from)+" from "+version.time.ToString("MMM d HHmm"),name=>{if(!string.IsNullOrWhiteSpace(name))Projects.SaveAs(name);});
         }
         static string Clean(string label)=>new string(label.Where(c=>char.IsLetterOrDigit(c)||c==' '||c=='-').Take(32).ToArray()).Trim().Replace(' ','-');
         /// <summary>Saved versions, newest first; the autosave (if any) comes first.</summary>
@@ -61,7 +80,7 @@ namespace ParametricVR.Interaction
                 var snapshot=JsonUtility.FromJson<WorkspaceSnapshot>(File.ReadAllText(path));
                 if(AssemblySystem.IsSimulating)AssemblySystem.StopSimulation();
                 WorkspaceHistory.Record();WorkspaceHistory.Restoring=true;
-                WorkspaceState.Restore(snapshot);AppStatus.Set("Restored "+Path.GetFileNameWithoutExtension(path)+" · X undoes the restore");
+                WorkspaceState.Restore(snapshot);AppStatus.Set("Restored the version of "+File.GetLastWriteTime(path).ToString("MMM d HH:mm")+" · X undoes the restore · Save keeps it");
             }
             catch(Exception e){AppStatus.Set("Version could not be restored: "+e.Message);}
             finally{WorkspaceHistory.Restoring=false;}
@@ -192,10 +211,10 @@ namespace ParametricVR.Interaction
             {
                 _right=Build("Right controller hints",RigRefs.RightHand,new[]{
                     ("Trigger · select, draw, edit",new Vector3(0,-.02f,.05f)),("Grip · grab part or grip",new Vector3(.03f,-.035f,0)),
-                    ("A · menu",new Vector3(.025f,.012f,.01f)),("B · cancel / undo held",new Vector3(.025f,.022f,-.005f)),
+                    ("A · hold to talk to the AI",new Vector3(.025f,.012f,.01f)),("B · cancel / undo held",new Vector3(.025f,.022f,-.005f)),
                     ("Stick · hold-flick: tools · nudge 0.1 mm",new Vector3(-.03f,.03f,-.01f))});
                 _left=Build("Left controller hints",RigRefs.LeftHand,new[]{
-                    ("Trigger · snap / precision",new Vector3(0,-.02f,.05f)),("Grip · move and scale the view",new Vector3(-.03f,-.035f,0)),
+                    ("Trigger · hold: sticky snap / precision",new Vector3(0,-.02f,.05f)),("Grip · move and scale the view",new Vector3(-.03f,-.035f,0)),
                     ("X · undo",new Vector3(-.025f,.012f,.01f)),("Y · redo",new Vector3(-.025f,.022f,-.005f)),
                     ("Stick click · palette",new Vector3(.03f,.03f,-.01f))});
             }
